@@ -23,10 +23,10 @@
 
 AIVory Code is a local-first control room for coding agents. It shows the sessions of Claude Code,
 Codex CLI, and Gemini CLI on one screen. You see which agent works, which agent waits for an
-answer, and which agent has an error. You answer from the desktop app or from your phone.
+answer, and which agent has an error. You answer from the desktop app. A phone app is coming soon.
 
 A Rust daemon (`aivoryd`) reads the native session stores and runs the agent CLIs that you
-already have. The desktop app and the phone app are clients of this daemon.
+already have. The desktop app is a client of this daemon.
 
 Status: first public version. See [docs/roadmap.md](docs/roadmap.md).
 Windows 11 is the supported platform. The macOS and Linux builds are a preview: they build in CI,
@@ -39,12 +39,6 @@ Microsoft signs the Store build, and the Store installs the updates. From a term
 
 ```powershell
 winget install 9NG19Z8T9XR6 --source msstore
-```
-
-**Windows** (winget, the installer from the releases page):
-
-```powershell
-winget install Aivory.AivoryCode
 ```
 
 **macOS and Linux** (Homebrew):
@@ -64,8 +58,7 @@ curl -fsSL https://github.com/aivorynet/aivory-code/releases/latest/download/ins
 
 All of them install `aivory` (the desktop app) and `aivoryd` (the daemon). Start the app with `aivory`.
 
-The builds outside the Microsoft Store have no code signature yet. The package managers avoid the warnings: winget installs
-without the SmartScreen prompt, and Homebrew formulas do not get the macOS quarantine flag.
+The builds outside the Microsoft Store have no code signature yet. Homebrew formulas do not get the macOS quarantine flag.
 If you download the installer or the archive from the
 [releases page](https://github.com/aivorynet/aivory-code/releases) yourself, Windows SmartScreen
 shows a warning at the first start ("More info" > "Run anyway"). On macOS, right-click the app
