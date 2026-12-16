@@ -52,6 +52,15 @@ jobs:
           mkdir -p target/release
           cp target/${{ matrix.target }}/release/aivory* target/release/ 2>/dev/null || true
           ls target/release | grep -E '^aivory(d)?(\.exe)?$'
+      # cargo-packager downloads AppRun with mode 0764, and appimagetool accepts 0755 only.
+      # The packager keeps a file that exists.
+      - name: AppRun for the AppImage
+        if: runner.os == 'Linux'
+        run: |
+          dir="$HOME/.cache/.cargo-packager/AppImage"
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 -o "$dir/AppRun-x86_64" https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+          chmod 755 "$dir/AppRun-x86_64"
       - name: Package (installer)
         shell: bash
         working-directory: apps/desktop
