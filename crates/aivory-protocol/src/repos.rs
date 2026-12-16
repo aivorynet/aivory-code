@@ -70,6 +70,17 @@ pub struct MapFile {
     pub source: String,
 }
 
+/// One recent commit. The subject only: never the body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitInfo {
+    /// The short hash.
+    pub hash: String,
+    pub subject: String,
+    pub author: String,
+    pub time: UnixMs,
+}
+
 /// Result of `repos/get`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -79,6 +90,9 @@ pub struct RepoDetail {
     pub files: Vec<FileNode>,
     /// Newest first.
     pub activity: Vec<ActivityRow>,
+    /// The latest commits of the folder, newest first. Empty for an old daemon.
+    #[serde(default)]
+    pub recent_commits: Vec<CommitInfo>,
 }
 
 /// Result of `repos/list`.

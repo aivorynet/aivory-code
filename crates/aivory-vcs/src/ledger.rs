@@ -376,6 +376,24 @@ impl<'c> Ledger<'c> {
         Ok(())
     }
 
+    /// Forget snapshot commits that do not exist any more. The turns stay, with their prompts and
+    /// file counts.
+    pub fn forget_snapshots(&self, commits: &[String]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        {
+            let mut own =
+                tx.prepare("UPDATE turn SET snapshot_ref = NULL WHERE snapshot_ref = ?1")?;
+            let mut parent =
+                tx.prepare("UPDATE turn SET parent_snapshot = NULL WHERE parent_snapshot = ?1")?;
+            for commit in commits {
+                own.execute([commit])?;
+                parent.execute([commit])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Record an operation (for example a revert) in the ledger.
     pub fn record_op(
         &self,

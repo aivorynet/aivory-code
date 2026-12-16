@@ -29,6 +29,7 @@ pub mod resources;
 pub mod rpc;
 pub mod schedule;
 pub mod server;
+pub mod snapshots;
 pub mod theme;
 
 pub use config::Config;

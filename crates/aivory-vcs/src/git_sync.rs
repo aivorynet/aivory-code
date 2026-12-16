@@ -1,13 +1,15 @@
 //! Git backend of the sync layer.
 //!
 //! The WIP state is a hidden commit on `refs/aivory/wip/<node>/<session>`. It comes from a
-//! temporary index file, so the index, `HEAD`, and the branch of the user do not change.
+//! temporary index file, so the index, `HEAD`, and the branch of the user do not change. It has
+//! the size guard of the turn snapshots: large untracked data does not travel.
 
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
 use crate::error::{Result, VcsError};
+use crate::git::GitVcs;
 use crate::sync::{
     RepoIdentity, SyncVcs, VcsKind, WipRef, check_arg, check_rel, cmd_error, dirty_error, exec, run,
 };
@@ -134,16 +136,7 @@ impl SyncVcs for GitSync {
         wip.validate()?;
         let name = wip.backend_name(VcsKind::Git);
         let head = self.try_git(workdir, &["rev-parse", "--verify", "-q", "HEAD^{commit}"]);
-        let tmp = tempfile::tempdir()?;
-        let idx = tmp.path().join("index");
-        let idx_s = path_str(&idx)?;
-        let mut env: Vec<(&str, &str)> = AUTHOR_ENV.to_vec();
-        env.push(("GIT_INDEX_FILE", idx_s));
-        if let Some(h) = &head {
-            self.git(workdir, &["read-tree", h], &env)?;
-        }
-        self.git(workdir, &["add", "-A"], &env)?;
-        let tree = self.git(workdir, &["write-tree"], &env)?;
+        let (tree, skipped) = GitVcs::new().workdir_tree(workdir)?;
         // Compare with the last WIP state, or else with HEAD, or else with the empty tree.
         let prev = self.try_git(
             workdir,
@@ -159,11 +152,13 @@ impl SyncVcs for GitSync {
         if tree == reference {
             return Ok(None);
         }
-        let mut args = vec!["commit-tree", tree.as_str(), "-m", message];
+        let message = format!("{message}\n\n{}", skipped.to_message());
+        let mut args = vec!["commit-tree", tree.as_str(), "-F", "-"];
         if let Some(h) = &head {
             args.extend(["-p", h.as_str()]);
         }
-        let commit = self.git(workdir, &args, &env)?;
+        // The message goes through stdin: a list of skipped paths can be long.
+        let commit = run("git", workdir, &args, &AUTHOR_ENV, Some(message.as_bytes()))?;
         self.git(workdir, &["update-ref", &name, &commit], &[])?;
         Ok(Some(commit))
     }
@@ -214,7 +209,8 @@ impl SyncVcs for GitSync {
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
             .collect();
-        // Files that exist now but not in the WIP state go away.
+        let skipped = GitVcs::new().skipped_of(&top, &commit)?;
+        // Files that exist now but not in the WIP state go away, except those that it left out.
         let current = self.git(
             &top,
             &[
@@ -227,7 +223,7 @@ impl SyncVcs for GitSync {
             &[],
         )?;
         for f in current.split('\0').filter(|s| !s.is_empty()) {
-            if !wanted.contains(f) {
+            if !wanted.contains(f) && !skipped.contains(f) {
                 remove_with_empty_dirs(&top, f);
             }
         }

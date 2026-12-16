@@ -17,6 +17,7 @@ mod coffee;
 mod command_inbox;
 mod command_kit;
 mod command_screens;
+mod commits;
 mod complete;
 mod compose;
 mod compose_controls;

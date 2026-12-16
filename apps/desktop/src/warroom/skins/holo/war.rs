@@ -980,7 +980,8 @@ impl WarRoomScreen {
             );
         if let Some(text) = detail {
             body = body.child(
-                code(&clip(&text, 220), OR)
+                code(&clip(&text, (220. / sc15()) as usize), OR)
+                    .flex_none()
                     .max_h(crate::ui::ts(120.))
                     .overflow_hidden(),
             );
@@ -1153,7 +1154,10 @@ impl WarRoomScreen {
             .collect();
         // Whole rows only: the ring head, the footer and the paddings come first.
         // The head is 86 px, a row 24 px with a gap of 4 px.
-        let room = ((height - 2. * PAD - 86. - 16. + 4.) / 28.).floor().max(0.) as usize;
+        let sc = (f32::from(crate::ui::ts(100.)) / 100.).max(1.);
+        let room = ((height - 2. * PAD - (86. + 16.) * sc + 4.) / (28. * sc))
+            .floor()
+            .max(0.) as usize;
         let shown = if others.len() <= room {
             others.len()
         } else {
@@ -1423,6 +1427,11 @@ fn events_panel(war: &WarRoom, height: f32) -> Div {
         .h(px(height))
         .flex_none()
         .child(div().flex_1().min_h(px(0.)).overflow_hidden().child(list))
+}
+
+/// The text fit of the window (1 at 100 %): long commands shrink with it.
+fn sc15() -> f32 {
+    (f32::from(crate::ui::ts(100.)) / 100.).max(1.)
 }
 
 #[cfg(test)]

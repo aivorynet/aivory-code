@@ -84,8 +84,7 @@ impl HoloFocus {
         cx: &mut Context<Self>,
     ) -> Self {
         let observe = cx.observe(&model, |_, _, cx| cx.notify());
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Tell the agent what to do"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(""));
         let events = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 this.send(window, cx);
@@ -719,7 +718,28 @@ impl Render for HoloFocus {
                     .w(px(2.))
                     .bg(ink(0xFFFFFF, 0.6)),
             )
-            .child(div().flex_1().min_w(px(80.)).child(self.input.clone()))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w(px(80.))
+                    .child(self.input.clone())
+                    // The placeholder is our own text: bright enough on the glass.
+                    .children(self.input.read(cx).value().is_empty().then(|| {
+                        div()
+                            .absolute()
+                            .left(px(12.))
+                            .right_0()
+                            .top_0()
+                            .bottom_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .flex()
+                            .items_center()
+                            .text_color(rgb(0xDCF2FF))
+                            .child("Tell the agent what to do")
+                    })),
+            )
             .child(
                 glass_pill("lf-attach", "Attach", false).on_click(cx.listener(
                     |_, _, window, cx| {

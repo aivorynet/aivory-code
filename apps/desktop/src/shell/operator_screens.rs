@@ -1349,6 +1349,35 @@ impl Render for OperatorRepos {
             for p in c.parts.iter().take(6) {
                 body = body.child(prose(&format!("{} · {}", p.name, p.paths.join(", "))));
             }
+            let commits = self.model.update(cx, |m, cx| m.commits_of(&c.id, cx));
+            if !commits.is_empty() {
+                body = body.child(caption("Recent commits"));
+                for k in commits.iter().take(3) {
+                    body = body.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .child(
+                                div()
+                                    .w(px(72.))
+                                    .flex_none()
+                                    .font_family(crate::theme::tk().mono)
+                                    .text_size(ts(T_LABEL))
+                                    .text_color(rgb(BLUE_SOFT))
+                                    .child(k.hash.clone()),
+                            )
+                            .child(prose(&k.subject).flex_1().min_w(px(0.)).truncate())
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_size(ts(T_LABEL))
+                                    .text_color(rgb(BLUE_SOFT))
+                                    .child(crate::commits::age(war.now, k.time)),
+                            ),
+                    );
+                }
+            }
             body = body.child(caption(&format!("Live sessions · {}", sessions.len())));
             for (k, s) in sessions.iter().take(6).enumerate() {
                 let id = s.id.clone();

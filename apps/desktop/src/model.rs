@@ -51,6 +51,8 @@ pub struct Model {
     pub scroll_row: Option<usize>,
     /// The notices on screen (failures of calls, results of actions). The shell draws them.
     pub notices: Vec<Notice>,
+    /// The recent commits per codebase (see `commits.rs`).
+    pub commits: crate::commits::CommitStore,
     next_notice: u64,
     endpoint: Endpoint,
     /// A background call reports its failure here; the model task turns it into a notice.
@@ -148,6 +150,7 @@ impl Model {
             rich,
             scroll_row,
             notices: Vec::new(),
+            commits: Default::default(),
             next_notice: 0,
             endpoint,
             drafts,
@@ -179,6 +182,7 @@ impl Model {
             rich: false,
             scroll_row: None,
             notices: Vec::new(),
+            commits: Default::default(),
             next_notice: 0,
             endpoint,
             drafts,

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026.2.3
+
+- Turn snapshots no longer fill `.git` with large data. A snapshot skips untracked files over 10 MB,
+  the largest untracked folders when the untracked files hold more than 100 MB or 5,000 files, and
+  untracked Git LFS files. A restore never deletes a file that the snapshot skipped.
+- The daemon removes old turn snapshots every 6 hours: older than 7 days, and the oldest ones when a
+  repository has more than 2 GB of them. Commits, branches, prompts, and costs stay.
+- `aivoryd snapshots <folder>` shows how much space the snapshots use. `--prune` removes the old ones.
+- Windows: the daemon no longer opens console windows when it runs git or another program.
+- Repos: each look shows the recent commits of a repository.
+
 ## 2026.2.2
 
 - Bridge session screen on a large window: the chat scroll bar stays in its track and no longer

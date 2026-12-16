@@ -577,12 +577,7 @@ pub fn spawn_restart() -> io::Result<()> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW: the new daemon outlives this one.
-        cmd.creation_flags(0x0000_0200 | 0x0800_0000);
-    }
+    crate::autostart::background(&mut cmd);
     cmd.spawn().map(|_| ())
 }
 

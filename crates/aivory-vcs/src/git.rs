@@ -4,9 +4,10 @@
 //! - A snapshot uses a temporary index file (`GIT_INDEX_FILE`). The index of the user, the
 //!   working tree, `HEAD`, and the branches stay as they are.
 //! - Snapshot refs live only under `refs/aivory/turns/`.
+//! - A snapshot leaves out large untracked data (see the `guard` module).
 //! - Every command runs with `--no-optional-locks`, so a read does not refresh the index.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -14,6 +15,7 @@ use std::process::{Command, Output, Stdio};
 use std::thread;
 
 use crate::error::{Result, VcsError};
+use crate::guard::{SkipSet, SnapshotLimits, fits, select};
 use crate::types::{
     BASELINE_TURN, BlameLine, ChangeStatus, CommitInfo, FileChange, LogOptions, MergeMessage,
     MergeOutcome, PublishRequest, PublishedCommit, RefInfo, Snapshot, SnapshotRequest, StatusEntry,
@@ -37,6 +39,7 @@ const ZERO_ID_PREFIX: &str = "0000000000";
 #[derive(Debug, Clone)]
 pub struct GitVcs {
     binary: PathBuf,
+    limits: SnapshotLimits,
 }
 
 impl Default for GitVcs {
@@ -50,6 +53,7 @@ impl GitVcs {
     pub fn new() -> Self {
         Self {
             binary: PathBuf::from("git"),
+            limits: SnapshotLimits::default(),
         }
     }
 
@@ -57,7 +61,15 @@ impl GitVcs {
     pub fn with_binary(binary: impl Into<PathBuf>) -> Self {
         Self {
             binary: binary.into(),
+            limits: SnapshotLimits::default(),
         }
+    }
+
+    /// Use other limits for the untracked files of a snapshot.
+    #[must_use]
+    pub fn with_limits(mut self, limits: SnapshotLimits) -> Self {
+        self.limits = limits;
+        self
     }
 
     /// Run `git` and return the raw output, also for a non-zero exit code.
@@ -125,7 +137,7 @@ impl GitVcs {
     }
 
     /// Run `git` and return stdout. A non-zero exit code is an error.
-    fn run_env(
+    pub(crate) fn run_env(
         &self,
         cwd: &Path,
         args: &[&str],
@@ -140,18 +152,18 @@ impl GitVcs {
         }
     }
 
-    fn run(&self, cwd: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    pub(crate) fn run(&self, cwd: &Path, args: &[&str]) -> Result<Vec<u8>> {
         self.run_env(cwd, args, &[], None)
     }
 
     /// Run `git` and return trimmed stdout as text.
-    fn text(&self, cwd: &Path, args: &[&str]) -> Result<String> {
+    pub(crate) fn text(&self, cwd: &Path, args: &[&str]) -> Result<String> {
         let out = self.run(cwd, args)?;
         Ok(String::from_utf8_lossy(&out).trim().to_owned())
     }
 
     /// Resolve a revision to an object of a type. `None` when it does not exist.
-    fn try_resolve(&self, cwd: &Path, rev: &str, kind: &str) -> Result<Option<String>> {
+    pub(crate) fn try_resolve(&self, cwd: &Path, rev: &str, kind: &str) -> Result<Option<String>> {
         check_arg("revision", rev)?;
         let spec = format!("{rev}^{{{kind}}}");
         let out = self.exec(cwd, &["rev-parse", "--verify", "--quiet", &spec], &[], None)?;
@@ -193,39 +205,131 @@ impl GitVcs {
         Ok(true)
     }
 
-    /// Write the working tree into the object store and return the tree id. The index of the
-    /// user does not change: the work happens in a temporary index file.
-    fn workdir_tree(&self, workdir: &Path) -> Result<String> {
+    /// Write the working tree into the object store. Returns the tree id and the untracked files
+    /// that the size guard left out. The index of the user does not change: the work happens in a
+    /// temporary index file.
+    pub(crate) fn workdir_tree(&self, workdir: &Path) -> Result<(String, SkipSet)> {
+        let top = PathBuf::from(self.text(workdir, &["rev-parse", "--show-toplevel"])?);
         let tmp = tempfile::tempdir()?;
         let idx = tmp.path().join("index");
         let idx_str = idx.to_string_lossy().into_owned();
         let env = [("GIT_INDEX_FILE", idx_str.as_str())];
-        let add = |this: &Self| {
-            this.run_env(workdir, &["add", "-A", "--", ":/"], &env, None)
-                .map(|_| ())
-        };
+        let update = || self.run_env(&top, &["add", "-u", "--", ":/"], &env, None);
         let seeded = self.seed_index(workdir, &idx).unwrap_or(false);
-        if let Err(e) = add(self) {
-            if !seeded {
-                return Err(e);
-            }
-            // The copied index may not fit (for example a split index). Start empty.
+        if !seeded || update().is_err() {
+            // No index, or the copy does not fit (for example a split index). The index starts
+            // from `HEAD`, so that the tracked files stay tracked.
             let _ = fs::remove_file(&idx);
-            add(self)?;
+            if self.try_resolve(&top, "HEAD", "commit")?.is_some() {
+                self.run_env(&top, &["read-tree", "HEAD"], &env, None)?;
+                update()?;
+            }
         }
-        let out = self.run_env(workdir, &["write-tree"], &env, None)?;
-        Ok(String::from_utf8_lossy(&out).trim().to_owned())
+        let mut skipped = SkipSet::default();
+        let new = self.untracked(&top, &env, &mut skipped)?;
+        if !new.is_empty() {
+            // `--remove` accepts a file that went away since the listing.
+            let args = ["update-index", "--add", "--remove", "-z", "--stdin"];
+            self.run_env(&top, &args, &env, Some(new.join("\0").as_bytes()))?;
+        }
+        let out = self.run_env(&top, &["write-tree"], &env, None)?;
+        let tree = String::from_utf8_lossy(&out).trim().to_owned();
+        Ok((tree, skipped))
     }
 
-    fn snapshot_message(req: &SnapshotRequest) -> String {
-        format!(
+    /// The untracked files for a snapshot: the ignore rules and the size guard allow them.
+    fn untracked(
+        &self,
+        top: &Path,
+        env: &[(&str, &str)],
+        skipped: &mut SkipSet,
+    ) -> Result<Vec<String>> {
+        let args = ["ls-files", "--others", "--exclude-standard", "-z"];
+        let out = self.run_env(top, &args, env, None)?;
+        let mut files: Vec<(String, u64)> = Vec::new();
+        for path in String::from_utf8_lossy(&out)
+            .split('\0')
+            .filter(|p| !p.is_empty())
+        {
+            // Git lists a nested repository as a folder.
+            if path.ends_with('/') {
+                skipped.add_path(path);
+                continue;
+            }
+            match fs::symlink_metadata(top.join(path)) {
+                Ok(meta) => files.push((path.to_owned(), meta.len())),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => skipped.add_path(path),
+            }
+        }
+        if files.is_empty() {
+            return Ok(Vec::new());
+        }
+        let names: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
+        let args = ["check-attr", "-z", "--stdin", "filter"];
+        let out = self.run_env(top, &args, env, Some(names.join("\0").as_bytes()))?;
+        let text = String::from_utf8_lossy(&out);
+        let fields: Vec<&str> = text.split('\0').collect();
+        let lfs: HashSet<&str> = fields
+            .chunks_exact(3)
+            .filter(|f| f[2] == "lfs")
+            .map(|f| f[0])
+            .collect();
+        files.retain(|(path, _)| {
+            let keep = !lfs.contains(path.as_str());
+            if !keep {
+                skipped.add_path(path);
+            }
+            keep
+        });
+        let mut untracked = BTreeSet::new();
+        if !fits(&files, &self.limits) {
+            let args = [
+                "ls-files",
+                "--others",
+                "--exclude-standard",
+                "--directory",
+                "-z",
+            ];
+            let out = self.run_env(top, &args, env, None)?;
+            untracked = String::from_utf8_lossy(&out)
+                .split('\0')
+                .filter_map(|p| p.strip_suffix('/'))
+                .map(str::to_owned)
+                .collect();
+        }
+        Ok(select(files, &self.limits, &untracked, skipped))
+    }
+
+    /// The paths that the snapshot `rev` left out. Empty for every other revision.
+    pub(crate) fn skipped_of(&self, repo: &Path, rev: &str) -> Result<SkipSet> {
+        let out = self.exec(repo, &["cat-file", "commit", rev], &[], None)?;
+        Ok(if out.status.success() {
+            SkipSet::from_message(&String::from_utf8_lossy(&out.stdout))
+        } else {
+            SkipSet::default()
+        })
+    }
+
+    /// Changed files between two trees, with no look at the size guard.
+    fn raw_diff(&self, repo: &Path, from: &str, to: &str) -> Result<Vec<FileChange>> {
+        let base = ["diff-tree", "-r", "-z", "--no-renames", "--no-abbrev"];
+        let raw = self.run(repo, &[&base[..], &["--raw", from, to]].concat())?;
+        let num = self.run(repo, &[&base[..], &["--numstat", from, to]].concat())?;
+        parse_changes(&raw, &num)
+    }
+
+    fn snapshot_message(req: &SnapshotRequest, skipped: &SkipSet) -> String {
+        let mut message = format!(
             "aivory turn {s}/{n}\n\nAIVory-Session: {s}\nAIVory-Turn: {n}\nAIVory-Provider: {p}\n\
              AIVory-Model: {m}\n",
             s = req.session,
             n = req.n,
             p = req.provider,
             m = req.model
-        )
+        );
+        message.push_str(&skipped.to_message());
+        message
     }
 }
 
@@ -248,6 +352,18 @@ fn check_session(session: &str) -> Result<()> {
 
 fn snapshot_ref(session: &str, n: u32) -> String {
     format!("{TURN_REF_PREFIX}/{session}/{n}")
+}
+
+/// A file that only one side of a diff left out did not change: drop its entry.
+fn drop_skipped(changes: &mut Vec<FileChange>, before: &SkipSet, after: &SkipSet) {
+    if before.is_empty() && after.is_empty() {
+        return;
+    }
+    changes.retain(|c| match c.status {
+        ChangeStatus::Added => !before.contains(&c.path),
+        ChangeStatus::Deleted => !after.contains(&c.path),
+        ChangeStatus::Modified | ChangeStatus::TypeChanged => true,
+    });
 }
 
 fn is_zero_id(id: &str) -> bool {
@@ -501,15 +617,23 @@ impl Vcs for GitVcs {
             }
             None => self.empty_tree(repo)?,
         };
-        let base = ["diff-tree", "-r", "-z", "--no-renames", "--no-abbrev"];
-        let raw = self.run(repo, &[&base[..], &["--raw", &from, to]].concat())?;
-        let num = self.run(repo, &[&base[..], &["--numstat", &from, to]].concat())?;
-        parse_changes(&raw, &num)
+        let mut changes = self.raw_diff(repo, &from, to)?;
+        let one_side =
+            |c: &FileChange| matches!(c.status, ChangeStatus::Added | ChangeStatus::Deleted);
+        if changes.iter().any(one_side) {
+            let before = self.skipped_of(repo, &from)?;
+            let after = self.skipped_of(repo, to)?;
+            drop_skipped(&mut changes, &before, &after);
+        }
+        Ok(changes)
     }
 
     fn diff_workdir(&self, workdir: &Path, from: &str) -> Result<Vec<FileChange>> {
-        let tree = self.workdir_tree(workdir)?;
-        self.diff_trees(workdir, Some(from), &tree)
+        check_arg("revision", from)?;
+        let (tree, after) = self.workdir_tree(workdir)?;
+        let mut changes = self.raw_diff(workdir, from, &tree)?;
+        drop_skipped(&mut changes, &self.skipped_of(workdir, from)?, &after);
+        Ok(changes)
     }
 
     fn diff_patch(
@@ -739,7 +863,7 @@ impl Vcs for GitVcs {
                 .snapshot_before(workdir, &req.session, req.n)?
                 .map(|s| s.commit),
         };
-        let tree = self.workdir_tree(workdir)?;
+        let (tree, skipped) = self.workdir_tree(workdir)?;
         // The baseline is the start state of a session: it exists also when the tree equals its
         // parent (the base commit), so that a turn has a snapshot to return to.
         if req.n != BASELINE_TURN
@@ -754,7 +878,7 @@ impl Vcs for GitVcs {
             env.push(("GIT_AUTHOR_DATE", d));
             env.push(("GIT_COMMITTER_DATE", d));
         }
-        let message = Self::snapshot_message(req);
+        let message = Self::snapshot_message(req, &skipped);
         let mut args = vec!["-c", "commit.gpgsign=false", "commit-tree", &tree];
         if let Some(p) = &parent {
             args.extend(["-p", p]);
@@ -786,11 +910,16 @@ impl Vcs for GitVcs {
 
     fn restore(&self, workdir: &Path, rev: &str) -> Result<()> {
         let target = self.tree_of(workdir, rev)?;
-        let current = self.workdir_tree(workdir)?;
+        let skipped = self.skipped_of(workdir, rev)?;
+        let (current, _) = self.workdir_tree(workdir)?;
         // Changes from the target to the current state.
-        let changes = self.diff_trees(workdir, Some(&target), &current)?;
-        // Files that exist only now go away. A type change goes away first, too.
+        let changes = self.raw_diff(workdir, &target, &current)?;
+        // Files that exist only now go away. A type change goes away first, too. A file that the
+        // target left out stays: it can be older than the target, and no snapshot holds it.
         for c in &changes {
+            if c.status == ChangeStatus::Added && skipped.contains(&c.path) {
+                continue;
+            }
             if matches!(c.status, ChangeStatus::Added | ChangeStatus::TypeChanged) {
                 remove_file_and_empty_dirs(workdir, &c.path)?;
             }

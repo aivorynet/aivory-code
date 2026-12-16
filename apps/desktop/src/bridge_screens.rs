@@ -1478,6 +1478,42 @@ impl Render for BridgeRepos {
             if c.parts.len() > 1 {
                 right = right.child(th(format!("+{} more parts", c.parts.len() - 1)));
             }
+            let commits = self.model.update(cx, |m, cx| m.commits_of(&c.id, cx));
+            let commits: Vec<_> = commits.into_iter().take(3).collect();
+            if !commits.is_empty() {
+                right = right.child(sec("Recent commits").mt(px(12.)));
+                for k in &commits {
+                    right = right.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .h(px(LH_BODY))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(72.))
+                                    .font_family(CODE)
+                                    .text_size(tsz(S_CODE))
+                                    .text_color(rgb(PK))
+                                    .child(k.hash.clone()),
+                            )
+                            .child(
+                                prose(&k.subject)
+                                    .truncate()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .h(px(LH_BODY)),
+                            )
+                            .child(th(crate::commits::age(war.now, k.time)).flex_none()),
+                    );
+                }
+            }
+            let commit_h = if commits.is_empty() {
+                0.
+            } else {
+                36. + 24. * commits.len() as f32
+            };
             let sessions: Vec<&Pane> = war
                 .sessions
                 .iter()
@@ -1485,7 +1521,8 @@ impl Render for BridgeRepos {
                 .collect();
             right = right.child(sec(format!("Live sessions · {}", sessions.len())).mt(px(12.)));
             // Whole rows only (60 px each), then a "+N more" line.
-            let rows = ((((body_h(art) - 248. - 40.) / 60.).floor()) as usize).clamp(1, 6);
+            let rows =
+                ((((body_h(art) - 248. - 40. - commit_h) / 60.).floor()) as usize).clamp(1, 6);
             let mut slist = div().id("lr-sessions").flex().flex_col();
             for (k, s) in sessions.iter().enumerate().take(rows) {
                 let id = s.id.clone();

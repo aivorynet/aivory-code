@@ -1127,6 +1127,9 @@ impl ReposScreen {
             col = col.child(flow_card(cb, flow));
         }
         col = col.child(split);
+        if !detail.recent_commits.is_empty() {
+            col = col.child(commits_card(&detail.recent_commits, now));
+        }
         // Minimal: a card of the live sessions fills the lower area of a tall window.
         if tk().look == aivory_protocol::Look::Minimal && !live.is_empty() {
             col = col.child(live_card(live, &cb.id));
@@ -2061,6 +2064,68 @@ fn map_byline(map: &MapFile, now: UnixMs) -> String {
         Some(author) => format!("by {author} · {age}"),
         None => age,
     }
+}
+
+/// A card of the recent commits: short hash in mono, subject, age.
+fn commits_card(commits: &[aivory_protocol::CommitInfo], now: UnixMs) -> Div {
+    let mut card = div()
+        .flex_none()
+        .w_full()
+        .flex()
+        .flex_col()
+        .bg(rgb(tk().card))
+        .rounded(tk().r_card)
+        .shadow(ui::card_shadow())
+        .child(
+            div()
+                .px(px(14.))
+                .py(px(12.))
+                .text_size(crate::ui::ts(crate::theme::T_CAPTION))
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(tk().ink_3))
+                .child("RECENT COMMITS"),
+        );
+    for c in commits {
+        card = card.child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .px(px(14.))
+                .py(px(9.))
+                .border_t_1()
+                .border_color(rgba(ROW_LINE))
+                .text_size(crate::ui::ts(crate::theme::T_BODY))
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(64.))
+                        .font_family(tk().mono)
+                        .text_size(crate::ui::ts(crate::theme::T_CAPTION))
+                        .text_color(rgb(tk().ink_3))
+                        .child(c.hash.clone()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_color(rgb(tk().ink))
+                        .child(c.subject.clone()),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .text_size(crate::ui::ts(crate::theme::T_CAPTION))
+                        .text_color(rgb(tk().ink_3))
+                        .child(crate::commits::age(now, c.time)),
+                ),
+        );
+    }
+    card
 }
 
 /// `just now`, `6 min ago`, `3 h ago`, `2 days ago`.

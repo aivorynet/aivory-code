@@ -86,11 +86,13 @@ pub trait Vcs: Send + Sync + Debug {
     // ---- Changesets ------------------------------------------------------------------------
 
     /// Write the working tree as a hidden changeset. Returns `None` when the tree equals the
-    /// previous snapshot of the session (nothing to record).
+    /// previous snapshot of the session (nothing to record). A backend can leave out large
+    /// untracked data.
     fn snapshot(&self, workdir: &Path, req: &SnapshotRequest) -> Result<Option<Snapshot>>;
 
     /// Make the working tree equal to a changeset. This changes the folder: the caller decides
-    /// when. Files that the ignore rules hide stay as they are.
+    /// when. Files that the ignore rules hide, and files that the changeset left out, stay as
+    /// they are.
     fn restore(&self, workdir: &Path, rev: &str) -> Result<()>;
 
     /// Snapshots of a session, ordered by turn number.

@@ -11,6 +11,8 @@
 //! After a turn the worker tells the code service ([`crate::code::turn_ended`]), which updates the
 //! index delta of the session and runs the diagnostics pipeline on the files of the turn.
 //!
+//! Old snapshots go away: see [`crate::snapshots`].
+//!
 //! The last agent text of a turn goes to the ledger as an operation of kind
 //! [`AGENT_TEXT_OP`], because a turn row has no field for it. A fork at a turn reads it back for
 //! the handoff packet.
@@ -22,7 +24,9 @@ use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use aivory_vcs::{BASELINE_TURN, GitVcs, Ledger, Snapshot, Turn, Vcs, finish_turn};
+use aivory_vcs::{
+    BASELINE_TURN, GitVcs, Ledger, Snapshot, SnapshotRequest, Turn, Vcs, finish_turn,
+};
 use rusqlite::Connection;
 
 /// The kind of the ledger operation that holds the last agent text of a turn.
@@ -80,6 +84,8 @@ pub enum Job {
 pub struct LedgerWorker {
     db: PathBuf,
     tx: Sender<Job>,
+    /// Takes the checkouts for the snapshot cleanup.
+    repos: Sender<PathBuf>,
 }
 
 impl LedgerWorker {
@@ -87,11 +93,18 @@ impl LedgerWorker {
     pub fn start(db: PathBuf) -> Self {
         let (tx, rx) = channel::<Job>();
         let path = db.clone();
+        let repos = crate::snapshots::start(db.clone());
+        let used = repos.clone();
         let spawned = thread::Builder::new()
             .name("aivoryd-ledger".into())
             .spawn(move || {
                 let vcs = GitVcs::new();
                 while let Ok(job) = rx.recv() {
+                    let workdir = match &job {
+                        Job::Baseline(b) => &b.workdir,
+                        Job::Turn(t) => &t.workdir,
+                    };
+                    let _ = used.send(workdir.clone());
                     if let Err(e) = run_job(&path, &vcs, job) {
                         eprintln!("aivoryd: ledger: {e}");
                     }
@@ -100,12 +113,17 @@ impl LedgerWorker {
         if let Err(e) = spawned {
             eprintln!("aivoryd: cannot start the ledger thread: {e}");
         }
-        Self { db, tx }
+        Self { db, tx, repos }
     }
 
     /// Queue a job. A job that cannot go out (the thread is gone) is dropped.
     pub fn send(&self, job: Job) {
         let _ = self.tx.send(job);
+    }
+
+    /// Add the repository of a checkout to the snapshot cleanup.
+    pub fn note_repo(&self, workdir: PathBuf) {
+        let _ = self.repos.send(workdir);
     }
 
     pub fn db(&self) -> &Path {
@@ -118,7 +136,7 @@ pub fn is_git_checkout(dir: &Path) -> bool {
     dir.join(".git").exists()
 }
 
-fn open(db: &Path) -> Result<Connection, String> {
+pub(crate) fn open(db: &Path) -> Result<Connection, String> {
     let conn = Connection::open(db).map_err(|e| e.to_string())?;
     conn.busy_timeout(BUSY).map_err(|e| e.to_string())?;
     Ok(conn)
@@ -144,15 +162,42 @@ pub fn with_ledger<T>(
     f(&ledger)
 }
 
+/// The cleanup can remove the snapshots of a session that continues later. The state now then
+/// becomes the state after the last turn `n`, so that the next turn shows only its own changes.
+fn renew_baseline(
+    vcs: &GitVcs,
+    workdir: &Path,
+    session: &str,
+    n: u32,
+    provider: &str,
+    model: &str,
+) -> Result<(), String> {
+    if !vcs
+        .list_snapshots(workdir, session)
+        .map_err(|e| e.to_string())?
+        .is_empty()
+    {
+        return Ok(());
+    }
+    let req = SnapshotRequest {
+        session: session.to_owned(),
+        n,
+        provider: provider.to_owned(),
+        model: model.to_owned(),
+        time: None,
+        parent: vcs.resolve(workdir, "HEAD").ok(),
+    };
+    vcs.snapshot(workdir, &req)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 fn run_job(db: &Path, vcs: &GitVcs, job: Job) -> Result<(), String> {
     match job {
         Job::Baseline(b) => with_ledger(db, |ledger| {
-            if !ledger
-                .list_turns(&b.session)
-                .map_err(|e| e.to_string())?
-                .is_empty()
-            {
-                return Ok(());
+            let turns = ledger.list_turns(&b.session).map_err(|e| e.to_string())?;
+            if let Some(last) = turns.last() {
+                return renew_baseline(vcs, &b.workdir, &b.session, last.n, &b.provider, &b.model);
             }
             let turn = Turn {
                 session_id: b.session,
@@ -176,6 +221,9 @@ fn run_job(db: &Path, vcs: &GitVcs, job: Job) -> Result<(), String> {
             let n = t.n.unwrap_or_else(|| last.map_or(1, |l| l + 1));
             if last.is_some_and(|l| l >= n) {
                 return Ok(()); // the ledger has this turn already
+            }
+            if let Some(last) = last {
+                renew_baseline(vcs, &t.workdir, &t.session, last, &t.provider, &t.model)?;
             }
             if last.is_none() && n > BASELINE_TURN {
                 // The session was found after it started: the state now is the baseline. The
@@ -306,7 +354,7 @@ pub fn cut(text: &str, max: usize) -> String {
     }
 }
 
-fn now_secs() -> i64 {
+pub(crate) fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
@@ -315,6 +363,78 @@ fn now_secs() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let status = std::process::Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .status();
+        assert!(status.is_ok_and(|s| s.success()), "git {args:?}");
+    }
+
+    #[test]
+    fn a_session_continues_after_the_cleanup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, db) = (tmp.path().join("repo"), tmp.path().join("aivory.db"));
+        std::fs::create_dir(&repo).unwrap();
+        git(&repo, &["init", "-q", "."]);
+        git(&repo, &["config", "user.name", "Test User"]);
+        git(&repo, &["config", "user.email", "test@example.invalid"]);
+        std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-q", "-m", "base"]);
+        let vcs = GitVcs::new();
+        let baseline = || {
+            Job::Baseline(BaselineJob {
+                session: "S-1".into(),
+                workdir: repo.clone(),
+                provider: "claude".into(),
+                model: String::new(),
+            })
+        };
+        let turn = || {
+            Job::Turn(TurnJob {
+                session: "S-1".into(),
+                workdir: repo.clone(),
+                provider: "claude".into(),
+                prompt_source: "human",
+                started_ms: 1_000_000,
+                ended_ms: 2_000_000,
+                ..TurnJob::default()
+            })
+        };
+        run_job(&db, &vcs, baseline()).unwrap();
+        std::fs::write(repo.join("one.txt"), "1\n").unwrap();
+        run_job(&db, &vcs, turn()).unwrap();
+
+        // Time passes: the cleanup removes the snapshots and keeps the turns.
+        let git_dir = crate::snapshots::note_repo(&db, &vcs, &repo).unwrap();
+        let later = now_secs() + 30 * 24 * 60 * 60;
+        let policy = aivory_vcs::RetentionPolicy::default();
+        let pruned = crate::snapshots::clean_repo(&db, &vcs, &git_dir, later, &policy).unwrap();
+        assert_eq!(pruned.sessions, ["S-1"]);
+        let turns = with_ledger(&db, |l| l.list_turns("S-1").map_err(|e| e.to_string())).unwrap();
+        assert_eq!(turns.len(), 2);
+        assert!(turns.iter().all(|t| t.snapshot_ref.is_none()));
+        assert_eq!(turns[1].files.len(), 1);
+        assert!(turns_upto(&db, &vcs, &repo, "S-1", 1).is_err());
+
+        // The session continues: turn 2 shows only its own change.
+        run_job(&db, &vcs, baseline()).unwrap();
+        std::fs::write(repo.join("two.txt"), "2\n").unwrap();
+        run_job(&db, &vcs, turn()).unwrap();
+        let turns = with_ledger(&db, |l| l.list_turns("S-1").map_err(|e| e.to_string())).unwrap();
+        let files: Vec<_> = turns[2].files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(files, ["two.txt"]);
+        assert!(turns_upto(&db, &vcs, &repo, "S-1", 2).is_ok());
+
+        // Without a new baseline the turn has no known start state: it shows no change.
+        crate::snapshots::clean_repo(&db, &vcs, &git_dir, later, &policy).unwrap();
+        std::fs::write(repo.join("three.txt"), "3\n").unwrap();
+        run_job(&db, &vcs, turn()).unwrap();
+        let turns = with_ledger(&db, |l| l.list_turns("S-1").map_err(|e| e.to_string())).unwrap();
+        assert!(turns[3].files.is_empty());
+    }
 
     #[test]
     fn cut_keeps_whole_characters() {

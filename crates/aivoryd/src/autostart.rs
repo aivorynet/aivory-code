@@ -26,6 +26,23 @@ pub fn serve_args(endpoint: &str) -> Vec<String> {
         .collect()
 }
 
+/// Start `cmd` as a background process that outlives this one, with a hidden console on Windows.
+///
+/// The programs that the daemon runs (git, an agent CLI) share its hidden console. Do not use
+/// `DETACHED_PROCESS`: Windows then ignores `CREATE_NO_WINDOW`, the daemon has no console, and
+/// each console program that it runs opens a window.
+pub fn background(cmd: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
+}
+
 static ENDPOINT: OnceLock<String> = OnceLock::new();
 
 /// Note the endpoint name that this daemon serves. The entry starts the daemon on it.

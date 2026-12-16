@@ -977,6 +977,24 @@ impl Render for TacticalRepos {
             for p in cb.parts.iter().take(8) {
                 body = body.child(entry(format!("{} · {}", p.name, p.paths.join(", "))));
             }
+            let commits = self.model.update(cx, |m, cx| m.commits_of(&cb.id, cx));
+            if !commits.is_empty() {
+                body = body.child(label("RECENT COMMITS").mt(px(12.)));
+                for k in commits.iter().take(5) {
+                    body = body.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(14.))
+                            .child(label(k.hash.clone()).w(px(84.)).flex_none())
+                            .child(entry(k.subject.clone()).flex_1().min_w(px(0.)).truncate())
+                            .child(
+                                label(crate::commits::age(war.now, k.time).to_uppercase())
+                                    .flex_none(),
+                            ),
+                    );
+                }
+            }
             let sessions: Vec<&Pane> = war
                 .sessions
                 .iter()

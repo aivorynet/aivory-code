@@ -372,7 +372,7 @@ impl Render for HoloInbox {
                         right = right.child(sec("Latest in the chat"));
                         for r in recent {
                             right =
-                                right.child(prose(&r).max_h(px(LH_BODY * 2.)).overflow_hidden());
+                                right.child(prose(&r).max_h(px(LH_BODY * 5.)).overflow_hidden());
                         }
                     }
                     if !it.steps.is_empty() {
@@ -1120,6 +1120,42 @@ impl Render for HoloRepos {
                     })),
                 );
             }
+            let commits = self.model.update(cx, |m, cx| m.commits_of(&c.id, cx));
+            let commits: Vec<_> = commits.into_iter().take(2).collect();
+            if !commits.is_empty() {
+                right = right.child(sec("Recent commits").mt(px(16.)));
+                for k in &commits {
+                    right = right.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(14.))
+                            .h(px(LH_BODY))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(78.))
+                                    .font_family(CODE)
+                                    .text_size(crate::ui::ts(S_CODE))
+                                    .text_color(rgb(PK))
+                                    .child(k.hash.clone()),
+                            )
+                            .child(
+                                prose(&k.subject)
+                                    .truncate()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .h(px(LH_BODY)),
+                            )
+                            .child(th(crate::commits::age(war.now, k.time)).flex_none()),
+                    );
+                }
+            }
+            let commit_h = if commits.is_empty() {
+                0.
+            } else {
+                60. + 38. * commits.len() as f32
+            };
             let sessions: Vec<&Pane> = war
                 .sessions
                 .iter()
@@ -1128,6 +1164,7 @@ impl Render for HoloRepos {
             right = right.child(sec(format!("Live sessions · {}", sessions.len())).mt(px(16.)));
             // What is left of the body after the fixed blocks, in rows of 74 px.
             let used = 215.
+                + commit_h
                 + parts_shown as f32 * 40.
                 + if c.parts.len() > parts_shown { 40. } else { 0. };
             let room = ((body - used) / 74.).floor().max(1.) as usize;

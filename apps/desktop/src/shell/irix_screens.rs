@@ -808,6 +808,49 @@ impl IrixRepos {
             parts = parts.child(note("This codebase has no part yet."));
         }
         body = body.child(parts);
+        // The recent commits.
+        let commits = self.model.update(cx, |m, cx| m.commits_of(&c.id, cx));
+        if !commits.is_empty() {
+            body = body.child(section("Recent commits"));
+            let mut log = div().flex().flex_col();
+            for k in commits.iter().take(5) {
+                log = log.child(
+                    div()
+                        .min_h(px(30.))
+                        .px(px(8.))
+                        .py(px(4.))
+                        .flex()
+                        .items_center()
+                        .gap(px(14.))
+                        .child(
+                            div()
+                                .w(px(76.))
+                                .flex_none()
+                                .font_family(tk().mono)
+                                .text_size(ui::ts(S_LABEL))
+                                .text_color(rgb(MUTED))
+                                .child(k.hash.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(ui::ts(S_ENTRY))
+                                .text_color(rgb(TEXT))
+                                .child(k.subject.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(ui::ts(S_LABEL))
+                                .text_color(rgb(MUTED))
+                                .child(crate::commits::age(war.now, k.time)),
+                        ),
+                );
+            }
+            body = body.child(sunken(log));
+        }
         // The live sessions.
         body = body.child(section(&format!("Live sessions · {}", sessions.len())));
         let mut rows: Vec<AnyElement> = Vec::new();

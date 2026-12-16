@@ -151,6 +151,19 @@ enum Command {
         #[command(subcommand)]
         action: MapCommand,
     },
+    /// Show the disk space of the turn snapshots (refs/aivory/turns) per repository. The daemon
+    /// removes old ones itself
+    Snapshots {
+        /// Checkouts, or folders that contain checkouts
+        #[arg(required = true, value_name = "DIR")]
+        folders: Vec<PathBuf>,
+        /// Remove the old snapshots now. This has no undo
+        #[arg(long)]
+        prune: bool,
+        /// Snapshots of sessions without a turn for this many days are old
+        #[arg(long, default_value_t = 7, value_name = "DAYS")]
+        keep_days: u32,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -281,6 +294,19 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         .and_then(|f| f.parent())
         .map(std::path::Path::to_path_buf);
     let store = data_dir.as_ref().map(|dir| dir.join("aivory.db"));
+    if let Command::Snapshots {
+        folders,
+        prune,
+        keep_days,
+    } = &cli.command
+    {
+        let policy = aivory_vcs::RetentionPolicy {
+            keep_secs: i64::from(*keep_days) * 24 * 60 * 60,
+            ..aivory_vcs::RetentionPolicy::default()
+        };
+        aivoryd::snapshots::run_cli(store.as_deref(), folders, *prune, &policy)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     if let Command::Push {
         action: PushCommand::Key,
     } = &cli.command
@@ -505,6 +531,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         | Command::Fire { .. }
         | Command::Map { .. }
         | Command::Push { .. }
+        | Command::Snapshots { .. }
         | Command::Theme { .. }
         | Command::Registry { .. } => {
             unreachable!("handled above")
@@ -594,13 +621,7 @@ fn fire(id: &str, due: Option<i64>, endpoint: &str) -> Result<ExitCode, String> 
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt as _;
-            // No console window, and the daemon outlives this process.
-            const DETACHED: u32 = 0x0000_0008 | 0x0800_0000;
-            cmd.creation_flags(DETACHED);
-        }
+        aivoryd::autostart::background(&mut cmd);
         cmd.spawn()
             .map_err(|e| format!("cannot start the daemon: {e}"))?;
         let begin = std::time::Instant::now();

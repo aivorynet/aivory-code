@@ -5,7 +5,7 @@ param(
   # Values from Partner Center > AIVory Code (9NG19Z8T9XR6) > Product identity.
   [string] $IdentityName = "AIVoryInc.AIVoryCode",
   [string] $Publisher = "CN=1E786547-45C5-4CB8-8218-99D720EF3558",
-  [string] $PublisherDisplay = "AIVory, Inc.",
+  [string] $PublisherDisplay = "AIVory",
   [string] $BinDir = "target\release",
   [string] $OutDir = "dist"
 )

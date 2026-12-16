@@ -1116,6 +1116,32 @@
       ],
       "type": "object"
     },
+    "CommitInfo": {
+      "description": "One recent commit. The subject only: never the body.",
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "hash": {
+          "description": "The short hash.",
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "time": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "hash",
+        "subject",
+        "author",
+        "time"
+      ],
+      "type": "object"
+    },
     "CommitRef": {
       "description": "The commit of a line.",
       "properties": {
@@ -5299,6 +5325,14 @@
         "parts": {
           "items": {
             "$ref": "#/$defs/PartStats"
+          },
+          "type": "array"
+        },
+        "recentCommits": {
+          "default": [],
+          "description": "The latest commits of the folder, newest first. Empty for an old daemon.",
+          "items": {
+            "$ref": "#/$defs/CommitInfo"
           },
           "type": "array"
         }

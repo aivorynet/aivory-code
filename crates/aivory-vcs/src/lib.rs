@@ -7,15 +7,20 @@
 //!
 //! Turn 0 of a session is the baseline: take a snapshot with `n = 0` at the session start.
 //! Then turn 1 has a parent snapshot, and [`revert_turn`] has a state to return to.
+//!
+//! Two rules keep the snapshots small: a snapshot leaves out large untracked data
+//! ([`SnapshotLimits`]), and old snapshots go away ([`RetentionPolicy`]).
 
 mod error;
 mod git;
 mod git_sync;
+mod guard;
 mod hg;
 mod jj;
 mod ledger;
 mod p4;
 mod prompt;
+mod retention;
 mod svn;
 mod sync;
 mod types;
@@ -24,6 +29,7 @@ mod vcs;
 pub use error::{Result, VcsError};
 pub use git::GitVcs;
 pub use git_sync::GitSync;
+pub use guard::SnapshotLimits;
 pub use hg::HgSync;
 pub use jj::JjSync;
 pub use ledger::{Ledger, LedgerOp, SCHEMA_VERSION, Turn, TurnFile, TurnTool};
@@ -31,6 +37,7 @@ pub use p4::P4Sync;
 pub use prompt::{
     PromptBlameLine, TimelineEvent, blame_by_prompt, file_timeline, finish_turn, revert_turn,
 };
+pub use retention::{Pruned, RetentionPolicy, SessionSnapshots};
 pub use svn::SvnSync;
 pub use sync::{RepoIdentity, SyncVcs, VcsKind, WipRef, detect};
 pub use types::{

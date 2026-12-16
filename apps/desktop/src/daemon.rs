@@ -84,12 +84,7 @@ fn spawn_daemon(name: &str) -> anyhow::Result<()> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW | DETACHED_PROCESS: no console, and the daemon outlives the app.
-        cmd.creation_flags(0x0800_0000 | 0x0000_0008);
-    }
+    aivoryd::autostart::background(&mut cmd);
     cmd.spawn()?;
     Ok(())
 }

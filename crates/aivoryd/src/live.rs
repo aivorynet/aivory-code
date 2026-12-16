@@ -2783,6 +2783,8 @@ struct Scanner {
     native_turns: HashMap<String, u32>,
     /// Native sessions that got a baseline snapshot request.
     native_baselined: HashSet<String>,
+    /// The snapshot cleanup knows the repositories of all listed sessions.
+    repos_noted: bool,
     /// The pinned codebases (`repos/add`): root -> codebase id.
     pins: Vec<PinnedRepo>,
     /// Claude sessions that the CLI itself marks `busy` or `shell` (live process).
@@ -2804,6 +2806,7 @@ impl Scanner {
             last_usage: 0,
             native_turns: HashMap::new(),
             native_baselined: HashSet::new(),
+            repos_noted: false,
             pins: Vec::new(),
             busy: HashSet::new(),
         }
@@ -2991,9 +2994,22 @@ impl Scanner {
         };
         self.pins = pins;
         self.refresh_prices();
-        let all: Vec<SessionSummary> = self
-            .catalog
-            .list(&filter)
+        let listed = self.catalog.list(&filter);
+        if !self.repos_noted
+            && !listed.is_empty()
+            && let Some(ledger) = &backend.ledger
+        {
+            self.repos_noted = true;
+            let cwds: HashSet<&str> = listed.iter().filter_map(|s| s.cwd.as_deref()).collect();
+            let roots: HashSet<PathBuf> =
+                cwds.iter().map(|cwd| repo_root(Path::new(cwd))).collect();
+            for root in roots {
+                if crate::ledger::is_git_checkout(&root) {
+                    ledger.note_repo(root);
+                }
+            }
+        }
+        let all: Vec<SessionSummary> = listed
             .into_iter()
             .filter(|s| now - s.updated <= WINDOW_MS)
             .take(MAX_SESSIONS)

@@ -106,8 +106,15 @@ pub fn parse_content_length(headers: &str) -> Option<u64> {
         .filter(|n| *n > 0)
 }
 
+/// A command for the system program `name` that opens no window.
+fn system_tool(name: &str) -> Command {
+    let mut cmd = Command::new(system_tool_path(name));
+    aivoryd::autostart::background(&mut cmd);
+    cmd
+}
+
 /// The program of Windows with this name, else the name (the PATH finds it).
-fn system_tool(name: &str) -> PathBuf {
+fn system_tool_path(name: &str) -> PathBuf {
     if cfg!(windows)
         && let Some(root) = std::env::var_os("SystemRoot")
     {
@@ -123,7 +130,7 @@ fn system_tool(name: &str) -> PathBuf {
 
 /// The size of the model download in bytes, from the headers of the release.
 pub fn download_size() -> Option<u64> {
-    let out = Command::new(system_tool("curl"))
+    let out = system_tool("curl")
         .args(["-sIL", "--max-time", "15", &model_url()])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -170,7 +177,7 @@ pub fn download_and_install(
         .map_err(|e| format!("Cannot create {}: {e}", models.display()))?;
     let archive = models.join(format!("{MODEL_NAME}.tar.bz2.part"));
     let _ = std::fs::remove_file(&archive);
-    let mut child = Command::new(system_tool("curl"))
+    let mut child = system_tool("curl")
         .args(["-L", "--fail", "-s", "--retry", "2", "-o"])
         .arg(&archive)
         .arg(model_url())
@@ -229,7 +236,7 @@ pub fn install_from_archive(archive: &Path, models: &Path) -> Result<(), String>
     let work = models.join(format!("{MODEL_NAME}.unpack"));
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).map_err(|e| format!("Cannot create {}: {e}", work.display()))?;
-    let status = Command::new(system_tool("tar"))
+    let status = system_tool("tar")
         .arg("-xjf")
         .arg(archive)
         .arg("-C")
@@ -653,7 +660,7 @@ mod tests {
     fn the_model_recognizes_its_test_recording() {
         let models = scratch("full");
         let archive = models.join("model.tar.bz2");
-        let status = Command::new(system_tool("curl"))
+        let status = system_tool("curl")
             .args(["-L", "--fail", "-s", "-o"])
             .arg(&archive)
             .arg(model_url())
@@ -662,7 +669,7 @@ mod tests {
         assert!(status.success(), "the download");
         let wavs = models.join("wavs");
         std::fs::create_dir_all(&wavs).expect("folder");
-        let status = Command::new(system_tool("tar"))
+        let status = system_tool("tar")
             .arg("-xjf")
             .arg(&archive)
             .arg("-C")

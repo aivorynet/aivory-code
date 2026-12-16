@@ -336,6 +336,8 @@ impl Render for CommandTasks {
 pub struct CommandRepos {
     model: Entity<Model>,
     only_units: bool,
+    /// The village whose recent commits show; the first one when `None`.
+    selected: Option<String>,
     _obs: Subscription,
 }
 
@@ -347,6 +349,7 @@ impl CommandRepos {
         Self {
             model,
             only_units: false,
+            selected: None,
             _obs: obs,
         }
     }
@@ -392,6 +395,17 @@ impl Render for CommandRepos {
             cmd::plate("cr-add", "+ NEW VILLAGE", 170., 40., false)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(CmdEvent::Full))),
         );
+        let cur = self
+            .selected
+            .as_ref()
+            .and_then(|id| books.iter().find(|b| &b.id == id))
+            .or(books.first())
+            .map(|b| b.id.clone());
+        let commits = match &cur {
+            Some(id) => self.model.update(cx, |m, cx| m.commits_of(id, cx)),
+            None => Vec::new(),
+        };
+        let now = war.as_ref().map_or(0, |w| w.now);
         let mut rows = list("cr-list");
         if books.is_empty() {
             rows = rows.child(cmd::label("NO CODEBASE YET").p(px(12.)));
@@ -417,8 +431,16 @@ impl Render for CommandRepos {
             } else {
                 b.branch.clone()
             };
+            let pick = b.id.clone();
             rows = rows.child(
                 row(("cr-row", k), 72.)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected = Some(pick.clone());
+                        cx.notify();
+                    }))
+                    .when(cur.as_deref() == Some(b.id.as_str()), |r| {
+                        r.bg(c(cmd::ROW_HOVER, 1.))
+                    })
                     .child(icon(&s.hall, 56.))
                     .child(
                         div()
@@ -490,6 +512,44 @@ impl Render for CommandRepos {
             .flex_col()
             .child(tabs)
             .child(rows.child(div().flex_none().h(px(24.))))
+            .when(!commits.is_empty(), |d| {
+                let mut block = cmd::well()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .p(px(8.))
+                    .mt(px(8.));
+                block = block.child(cmd::label(format!(
+                    "RECENT COMMITS · {}",
+                    cmd::up(cur.as_deref().unwrap_or(""))
+                )));
+                for k in commits.iter().take(4) {
+                    block = block.child(
+                        div()
+                            .flex_none()
+                            .h(px(32.))
+                            .flex()
+                            .items_center()
+                            .gap(px(14.))
+                            .child(
+                                cmd::data(k.hash.clone(), cmd::S_LABEL)
+                                    .w(px(110.))
+                                    .flex_none()
+                                    .text_color(c(cmd::AMBER, 1.)),
+                            )
+                            .child(
+                                cmd::entry(k.subject.clone())
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .truncate(),
+                            )
+                            .child(
+                                cmd::label(cmd::up(&crate::commits::age(now, k.time))).flex_none(),
+                            ),
+                    );
+                }
+                d.child(block)
+            })
             .child(
                 div()
                     .flex_none()

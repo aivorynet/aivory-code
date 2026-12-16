@@ -1059,7 +1059,36 @@ fn repo_detail(cb: &Codebase, panes: &[Pane]) -> RepoDetail {
         parts,
         files,
         activity,
+        recent_commits: demo_commits(&cb.id),
     }
+}
+
+/// Made-up commits for the demo, from the codebase id. No real repository data.
+fn demo_commits(id: &str) -> Vec<CommitInfo> {
+    const SUBJECTS: [&str; 8] = [
+        "Fix retry on a dropped socket",
+        "Add pagination to the list view",
+        "Rename the config loader",
+        "Speed up the startup path",
+        "Cover the empty-state case",
+        "Bump the dependency lock",
+        "Split the parser into two modules",
+        "Tidy the release notes",
+    ];
+    const AUTHORS: [&str; 3] = ["Ada", "Linus", "Grace"];
+    let seed = char_sum(id);
+    const AGES: [i64; 8] = [14, 52, 140, 380, 900, 1700, 3100, 5600];
+    (0..8usize)
+        .map(|i| {
+            let h = seed.wrapping_mul(2_654_435_761).wrapping_add(i * 40_503);
+            CommitInfo {
+                hash: format!("{:07x}", h & 0x0fff_ffff),
+                subject: SUBJECTS[(seed + i * 3) % 8].to_string(),
+                author: AUTHORS[(seed + i) % 3].to_string(),
+                time: DEMO_NOW - (AGES[i] + (seed % 7) as i64) * MINUTE_MS,
+            }
+        })
+        .collect()
 }
 
 /// `.aivory/map.toml` of a codebase, as the "View map.toml" panel shows it.

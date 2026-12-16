@@ -272,5 +272,55 @@
         "d3f0"
       ]
     }
+  ],
+  "recentCommits": [
+    {
+      "author": "Ada",
+      "hash": "f2359c2",
+      "subject": "Rename the config loader",
+      "time": 1792592640000
+    },
+    {
+      "author": "Linus",
+      "hash": "f23f7f9",
+      "subject": "Bump the dependency lock",
+      "time": 1792590360000
+    },
+    {
+      "author": "Grace",
+      "hash": "f249630",
+      "subject": "Fix retry on a dropped socket",
+      "time": 1792585080000
+    },
+    {
+      "author": "Ada",
+      "hash": "f253467",
+      "subject": "Speed up the startup path",
+      "time": 1792570680000
+    },
+    {
+      "author": "Linus",
+      "hash": "f25d29e",
+      "subject": "Split the parser into two modules",
+      "time": 1792539480000
+    },
+    {
+      "author": "Grace",
+      "hash": "f2670d5",
+      "subject": "Add pagination to the list view",
+      "time": 1792491480000
+    },
+    {
+      "author": "Ada",
+      "hash": "f270f0c",
+      "subject": "Cover the empty-state case",
+      "time": 1792407480000
+    },
+    {
+      "author": "Linus",
+      "hash": "f27ad43",
+      "subject": "Tidy the release notes",
+      "time": 1792257480000
+    }
   ]
 }

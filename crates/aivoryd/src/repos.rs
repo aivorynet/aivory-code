@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use aivory_protocol::{
-    ActivityRow, Codebase, FileNode, LineKind, MapFile, Pane, PartStats, RepoDetail,
+    ActivityRow, Codebase, CommitInfo, FileNode, LineKind, MapFile, Pane, PartStats, RepoDetail,
 };
 
 /// Nodes of the file tree at most (folders first, two levels deep).
@@ -76,7 +76,78 @@ pub fn detail(codebase: &Codebase, sessions: &[Pane], claims: &[FileClaim]) -> R
         parts,
         files: tree(Path::new(&codebase.path), codebase, &mine, claims),
         activity,
+        recent_commits: recent_commits(Path::new(&codebase.path)),
     }
+}
+
+/// Seconds that a cached commit list stays fresh.
+const COMMIT_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+
+type CommitCache = std::collections::HashMap<String, (std::time::Instant, Vec<CommitInfo>)>;
+
+/// The latest 8 commits (subject only), cached for 30 s per folder.
+fn recent_commits(root: &Path) -> Vec<CommitInfo> {
+    static CACHE: std::sync::Mutex<Option<CommitCache>> = std::sync::Mutex::new(None);
+    let key = root.to_string_lossy().into_owned();
+    if let Ok(g) = CACHE.lock()
+        && let Some((at, v)) = g.as_ref().and_then(|c| c.get(&key))
+        && at.elapsed() < COMMIT_TTL
+    {
+        return v.clone();
+    }
+    let list = git_log(root).unwrap_or_default();
+    if let Ok(mut g) = CACHE.lock() {
+        g.get_or_insert_with(Default::default)
+            .insert(key, (std::time::Instant::now(), list.clone()));
+    }
+    list
+}
+
+/// `git log -n 8`, read-only, local, 3 s limit. Fields split by the unit separator.
+fn git_log(root: &Path) -> Option<Vec<CommitInfo>> {
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["log", "-n", "8", "--format=%h%x1f%an%x1f%ct%x1f%s"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let mut out = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = String::new();
+        let _ = std::io::Read::read_to_string(&mut out, &mut buf);
+        buf
+    });
+    let start = std::time::Instant::now();
+    let status = loop {
+        if let Some(st) = child.try_wait().ok()? {
+            break st;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(3) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    let text = reader.join().ok()?;
+    status.success().then(|| parse_log(&text))
+}
+
+fn parse_log(text: &str) -> Vec<CommitInfo> {
+    text.lines()
+        .filter_map(|l| {
+            let mut f = l.splitn(4, '\u{1f}');
+            Some(CommitInfo {
+                hash: f.next()?.to_string(),
+                author: f.next()?.to_string(),
+                time: f.next()?.parse::<i64>().ok()? * 1000,
+                subject: f.next()?.to_string(),
+            })
+        })
+        .collect()
 }
 
 /// The map of the codebase: `.aivory/map.toml`, or the heuristic of `aivoryd map init`.
@@ -195,6 +266,15 @@ fn git_files(root: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_log_line_parses() {
+        let v = parse_log("abc1234\u{1f}Ada\u{1f}1700000000\u{1f}Fix a thing\nbad line\n");
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].hash, "abc1234");
+        assert_eq!(v[0].time, 1_700_000_000_000);
+        assert_eq!(v[0].subject, "Fix a thing");
+    }
 
     #[test]
     fn a_path_lies_under_its_folders() {
