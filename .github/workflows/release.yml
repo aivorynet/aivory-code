@@ -113,11 +113,11 @@ jobs:
           files: dist/*
           generate_release_notes: true
           body: |
-            AIVory Code runs on Windows, macOS and Linux. The builds have no code signature yet,
+            Windows 11 is the supported platform. The macOS and Linux builds are a preview. The builds have no code signature yet,
             so install through a package manager or the script to avoid the SmartScreen and
             Gatekeeper prompts:
 
-            - Windows: `winget install Aivory.AivoryCode`
+            - Windows: the Microsoft Store, or the setup `.exe` below
             - macOS and Linux (Homebrew): `brew install aivorynet/tap/aivory-code`
             - macOS and Linux (script): `curl -fsSL https://github.com/aivorynet/aivory-code/releases/latest/download/install.sh | sh`
             - Linux packages: the `.deb` and the `.AppImage` below.
