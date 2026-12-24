@@ -44,6 +44,16 @@ jobs:
       - run: cargo clean --release --target ${{ matrix.target }} -p sherpa-onnx-sys
       - name: Build
         run: cargo build --release --target ${{ matrix.target }} -p aivoryd -p aivory-desktop
+      # .cargo/config.toml links the Visual C++ runtime into the programs.
+      - name: No Visual C++ runtime needed (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          for f in aivory aivoryd; do
+            if grep -aqiE '(vcruntime|msvcp)140(_1)?\.dll' "target/${{ matrix.target }}/release/$f.exe"; then
+              echo "$f.exe needs the Visual C++ runtime" >&2; exit 1
+            fi
+          done
       - name: Install cargo-packager
         run: cargo install cargo-packager --locked
       - name: Stage binaries where the packager config expects them

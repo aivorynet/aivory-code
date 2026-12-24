@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026.3.1
+
+- Fixed: on a Windows PC without the Visual C++ runtime the app did not start. The programs now
+  bring it.
+- The guide for work on several computers is part of the public repo.
+- Bridge: the planet shows no gold crosshair.
+
 ## 2026.3.0
 
 **Several computers**

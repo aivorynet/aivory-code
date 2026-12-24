@@ -932,7 +932,6 @@ impl WarRoomScreen {
             .detach();
         }
 
-        let queue = decisions(war);
         let live: Vec<&Pane> = war.sessions.iter().filter(|s| s.state.is_live()).collect();
         let fade_late = ((flown - 500.) / 180.).clamp(0., 1.);
 
@@ -1190,16 +1189,6 @@ impl WarRoomScreen {
                 .children(dots),
         );
 
-        // The gold crosshair on the site of the oldest decision.
-        if let (PLANET, Some(first)) = (level, queue.first()) {
-            let g = site_index(&names, &first.codebase);
-            if let Some(d) = sites.get(g) {
-                let (x, y) = mid(d.cx, d.cy);
-                ov = ov
-                    .child(spot(0., y, vw, 1.).bg(hsla(OR, 0.75)))
-                    .child(spot(x, 0., 1., vh).bg(hsla(OR, 0.75)));
-            }
-        }
         ov = ov.children(labels);
 
         // ---- the surface of a site ----

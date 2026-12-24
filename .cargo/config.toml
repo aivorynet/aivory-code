@@ -1,0 +1,4 @@
+# The Windows programs carry the Visual C++ runtime. Without this they need VCRUNTIME140.dll,
+# which a new Windows does not have. The speech library (sherpa-onnx, "static-MT") uses the same runtime.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
