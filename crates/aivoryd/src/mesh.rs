@@ -516,8 +516,7 @@ impl Mesh {
     pub fn check(self: &Arc<Self>, id: &str) -> Result<Peer, String> {
         let id = self.resolve(id)?;
         let handle = self.attached()?.handle.clone();
-        let conn = self.lock().live.get(&id).and_then(|l| l.conn.clone());
-        if let Some(conn) = conn {
+        if let Ok(conn) = handle.block_on(self.own_conn(&id)) {
             let mesh = Arc::clone(self);
             let target = id.clone();
             let result = handle.block_on(async move { mesh.ping(&target, &conn).await });
