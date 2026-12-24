@@ -389,7 +389,9 @@ impl Mesh {
             .map(|p| p.name.clone())
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| "The other computer".into());
-        let Some(live) = inner.live.get(peer).filter(|l| l.conn.is_some()) else {
+        // Connected in one direction is enough here: the call that follows waits for the own one.
+        let on = |l: &&Live| l.conn.is_some() || l.inbound > 0;
+        let Some(live) = inner.live.get(peer).filter(on) else {
             return Err(format!("{who} is offline. Start AIVory Code there."));
         };
         let Some(state) = &live.state else {
