@@ -105,8 +105,25 @@ impl Shell {
                         this.look_menu = false;
                         this.go(Screen::WarRoom, cx);
                     }))
-                    .child(format!("{live} agents · {idle} idle")),
+                    .child(if self.model.read(cx).fleet.peers.is_empty() {
+                        format!("{live} agents · {idle} idle")
+                    } else {
+                        // The computers need the room.
+                        format!("{live} agents")
+                    }),
             )
+            .children(crate::fleet::entry_short(
+                "mx-stat-computers",
+                self.model.read(cx),
+                |text| {
+                    div()
+                        .flex_none()
+                        .text_size(ts(MX_BODY))
+                        .text_color(rgb(GREEN_MID))
+                        .hover(|h| h.text_color(rgb(GREEN_HI)))
+                        .child(text)
+                },
+            ))
             .child(
                 div()
                     .id("mx-stat-asks")
@@ -197,18 +214,15 @@ impl Shell {
             match event {
                 OperatorEvent::OpenSession(id) => this.open_session(id, cx),
                 OperatorEvent::PairPhone => this.open_pairing(cx),
-                OperatorEvent::AllSettings => {
-                    this.operator_full_settings = true;
+                OperatorEvent::Full => {
+                    this.operator_full = true;
                     cx.notify();
                 }
             }
         }
-        if self.screen != Screen::Settings {
-            self.operator_full_settings = false;
-        }
         let model = self.model.clone();
         match self.screen.clone() {
-            Screen::Inbox => {
+            Screen::Inbox if !self.operator_full => {
                 if self.operator_screens.inbox.is_none() {
                     let v = cx.new(|cx| OperatorInbox::new(model, cx));
                     let sub = cx.subscribe(&v, |t, _, e: &OperatorEvent, cx| handle(t, e, cx));
@@ -219,7 +233,7 @@ impl Shell {
                     .as_ref()
                     .map_or(content, |(v, _)| v.clone().into_any_element())
             }
-            Screen::Tasks => {
+            Screen::Tasks if !self.operator_full => {
                 if self.operator_screens.tasks.is_none() {
                     let v = cx.new(|cx| OperatorTasks::new(model, cx));
                     let sub = cx.subscribe(&v, |t, _, e: &OperatorEvent, cx| handle(t, e, cx));
@@ -230,7 +244,7 @@ impl Shell {
                     .as_ref()
                     .map_or(content, |(v, _)| v.clone().into_any_element())
             }
-            Screen::Repos => {
+            Screen::Repos if !self.operator_full => {
                 if self.operator_screens.repos.is_none() {
                     let v = cx.new(|cx| OperatorRepos::new(model, cx));
                     let sub = cx.subscribe(&v, |t, _, e: &OperatorEvent, cx| handle(t, e, cx));
@@ -241,7 +255,7 @@ impl Shell {
                     .as_ref()
                     .map_or(content, |(v, _)| v.clone().into_any_element())
             }
-            Screen::Settings if !self.operator_full_settings => {
+            Screen::Settings if !self.operator_full => {
                 if self.operator_screens.settings.is_none() {
                     let v = cx.new(|cx| OperatorSettings::new(model, cx));
                     let sub = cx.subscribe(&v, |t, _, e: &OperatorEvent, cx| handle(t, e, cx));
@@ -252,6 +266,33 @@ impl Shell {
                     .as_ref()
                     .map_or(content, |(v, _)| v.clone().into_any_element())
             }
+            Screen::Inbox => self.operator_frame(
+                "F2",
+                "Inbox",
+                vec![("view".into(), "full inbox".into())],
+                true,
+                Some(("‹ Inbox", Screen::Inbox, true)),
+                content,
+                cx,
+            ),
+            Screen::Tasks => self.operator_frame(
+                "F3",
+                "Tasks",
+                vec![("view".into(), "full tasks".into())],
+                true,
+                Some(("‹ Tasks", Screen::Tasks, true)),
+                content,
+                cx,
+            ),
+            Screen::Repos => self.operator_frame(
+                "F4",
+                "Repos",
+                vec![("view".into(), "full repos".into())],
+                true,
+                Some(("‹ Repos", Screen::Repos, true)),
+                content,
+                cx,
+            ),
             Screen::Settings => self.operator_frame(
                 "F5",
                 "Settings",
@@ -329,7 +370,7 @@ impl Shell {
                 btn("mx-frame-back".into(), text, false).on_click(cx.listener(
                     move |this, _, _, cx| {
                         if settings_inner {
-                            this.operator_full_settings = false;
+                            this.operator_full = false;
                             cx.notify();
                         } else {
                             this.go(to.clone(), cx);

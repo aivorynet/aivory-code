@@ -165,6 +165,23 @@ impl DemoBackend {
                 st.finish(&p, SessionState::Parked, "— parked —")
             }),
             "session/resume" => call::<method::SessionResume>(params, |p| st.resume(&p)),
+            "session/continueAtReset" => call::<method::SessionContinueAtReset>(params, |p| {
+                let mut pane = st.pane(&p.id)?;
+                let Some(limit) = &mut pane.limit else {
+                    return Err(invalid_state("the session did not stop at a usage limit"));
+                };
+                limit.scheduled = p.on;
+                st.publish(vec![Delta::Session {
+                    session: Box::new(pane),
+                }]);
+                Ok(Ack::OK)
+            }),
+            "session/interrupted" => {
+                call::<method::SessionInterrupted>(params, |_| Ok(Default::default()))
+            }
+            "session/interruptedClear" => {
+                call::<method::SessionInterruptedClear>(params, |_| Ok(Ack::OK))
+            }
             "session/new" => call::<method::SessionNew>(params, |p| st.new_session(p)),
             "session/handoff" => call::<method::SessionHandoff>(params, |p| st.handoff(p)),
             "session/fork" => call::<method::SessionFork>(params, |p| st.fork(&p)),
@@ -675,6 +692,8 @@ impl State {
             composer: p.composer.clone(),
             task: p.task.clone(),
             machine: None,
+            limit: None,
+            native: None,
         };
         self.link_task_session(p.task.as_deref(), &pane);
         let mut first = carried;
@@ -734,6 +753,7 @@ impl State {
                 mode: None,
                 priority: None,
                 composer: None,
+                node: None,
             })?;
             return Ok(rpc::Dispatched {
                 session: None,
@@ -1022,6 +1042,7 @@ impl State {
             started: None,
             cost: 0.0,
             sessions: Vec::new(),
+            node: p.node.clone(),
             gates: Vec::new(),
             steps: demo::task_steps(p.playbook, column, 0, false),
         };
@@ -1160,6 +1181,9 @@ impl State {
         }
         if let Some(v) = p.part {
             task.part = v;
+        }
+        if let Some(v) = p.node {
+            task.node = (v != "local").then_some(v);
         }
         task.steps = demo::task_steps(
             task.playbook,

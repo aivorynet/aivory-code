@@ -86,6 +86,23 @@ pub struct Pane {
     /// go to the peer. `None`: this machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
+    /// The last turn stopped at a usage limit of the provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<LimitStop>,
+    /// The session id of the CLI, while `id` is the id of a run. Another computer follows the
+    /// session with it after the run ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native: Option<String>,
+}
+
+/// A session that stopped at a usage limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitStop {
+    /// When the provider lifts the limit.
+    pub resets_at: UnixMs,
+    /// The daemon sends `Continue` to the session at that time.
+    pub scheduled: bool,
 }
 
 impl Pane {
@@ -146,6 +163,10 @@ pub struct Autopilot {
     pub max_per_codebase: u32,
     pub start_queued: bool,
     pub order: QueueOrder,
+    /// Continue a session by itself when its usage limit ends. Off: the user decides for each
+    /// session. It spends tokens, so old JSON and a new install have it off.
+    #[serde(default)]
+    pub continue_after_limit: bool,
 }
 
 impl Autopilot {
@@ -175,6 +196,7 @@ impl Default for Autopilot {
             max_per_codebase: 4,
             start_queued: true,
             order: QueueOrder::Priority,
+            continue_after_limit: false,
         }
     }
 }
@@ -312,7 +334,10 @@ impl WarRoom {
     /// sessions (`Working` or `NeedsYou`) than `maxRunning` in all, and than `maxPerCodebase`
     /// in the codebase.
     pub fn has_free_slot(&self, codebase: &str) -> bool {
-        let running = |s: &&Pane| matches!(s.state, SessionState::Working | SessionState::NeedsYou);
+        // A session of another computer uses no slot here.
+        let running = |s: &&Pane| {
+            s.machine.is_none() && matches!(s.state, SessionState::Working | SessionState::NeedsYou)
+        };
         let all = self.sessions.iter().filter(running).count() as u32;
         let own = self
             .sessions
@@ -394,6 +419,8 @@ mod tests {
             },
             task: None,
             machine: None,
+            limit: None,
+            native: None,
         }
     }
 

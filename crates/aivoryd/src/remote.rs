@@ -116,6 +116,9 @@ struct Inner {
     push: HashMap<String, PushTarget>,
     #[serde(skip)]
     codes: HashMap<String, UnixMs>,
+    /// Wrong codes since the last new code.
+    #[serde(skip)]
+    wrong: u32,
     /// Open iroh connections by device key.
     #[serde(skip)]
     live: HashMap<String, u32>,
@@ -126,9 +129,20 @@ struct Inner {
 impl Inner {
     /// Use an open pairing code. `false`: unknown or expired.
     fn take_code(&mut self, code: &str, now: UnixMs) -> bool {
-        self.codes
+        let ok = self
+            .codes
             .remove(code)
-            .is_some_and(|expires| expires >= now)
+            .is_some_and(|expires| expires >= now);
+        // The code is short, because people type it: end all open codes after some wrong ones.
+        self.wrong = if ok {
+            0
+        } else {
+            self.wrong + u32::from(!code.is_empty())
+        };
+        if self.wrong >= 5 {
+            self.codes.clear();
+        }
+        ok
     }
 }
 
@@ -190,6 +204,7 @@ impl Pairings {
         let iroh = {
             let mut inner = self.lock();
             inner.codes.insert(code.clone(), expires);
+            inner.wrong = 0;
             inner.iroh.clone()
         };
         let link = PairLink {
@@ -750,6 +765,13 @@ pub(crate) fn now_ms() -> UnixMs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_file_of_an_older_version_keeps_its_phones() {
+        let old = r#"{"devices":{},"keys":{},"push":{}}"#;
+        assert!(serde_json::from_str::<Inner>(old).is_ok());
+        assert!(serde_json::from_str::<Inner>(r#"{"devices":{}}"#).is_ok());
+    }
 
     #[test]
     fn accept_key_matches_rfc_6455() {

@@ -15,6 +15,7 @@ use super::super::common::{Align, Painter, asks, clip, key_label, next_ask, part
 use super::super::hud::Contact;
 use super::synapse::{self, tone};
 use crate::actions::Action;
+use crate::fleet::Place as _;
 use crate::holo_kit::*;
 use crate::warroom::WarRoomScreen;
 use crate::warroom::bridge_data::{provider_name, turn_of};
@@ -62,6 +63,7 @@ pub(super) fn contacts(war: &WarRoom) -> (Vec<Contact>, Vec<String>) {
                     clip(&s.title, 30)
                 },
                 codebase: s.codebase.clone(),
+                place: s.place(),
                 state: s.state,
                 tokens: s.tokens,
                 minutes: (war.now - s.since).max(0) as f32 / 60_000.,
@@ -551,7 +553,7 @@ impl WarRoomScreen {
                         div()
                             .mt(px(4.))
                             .child(mono(
-                                "one region per codebase, one neuron per session",
+                                "one region per repo, one neuron per session",
                                 0x5F95B8,
                             ))
                             .child(mono(
@@ -835,7 +837,7 @@ impl WarRoomScreen {
                         .child(con.title.clone()),
                 )
                 .child(mono(
-                    format!("{} - {}", con.codebase.to_lowercase(), state),
+                    format!("{} - {}", con.place.to_lowercase(), state),
                     0x7FB0CF,
                 ));
             let tip = if pos[0] > g.cw / 2. {
@@ -1334,7 +1336,7 @@ impl WarRoomScreen {
                             .text_size(px(S_SECTION))
                             .line_height(px(S_BIG + 1.))
                             .text_color(rgb(TXT))
-                            .child(format!("{}/{}", pane.codebase, pane.title)),
+                            .child(format!("{}/{}", pane.place(), pane.title)),
                     )
                     .child(mono(meta, 0x5F95B8))
                     .child(chat)
@@ -1414,7 +1416,7 @@ fn events_panel(war: &WarRoom, height: f32) -> Div {
                         .max_h(px((S_SMALL + 6.) * 2.))
                         .overflow_hidden()
                         .child(mono(
-                            clip(&format!("{}/{} {}", s.codebase, s.title, text), 84),
+                            clip(&format!("{}/{} {}", s.place(), s.title, text), 84),
                             color,
                         )),
                 ),
@@ -1442,6 +1444,7 @@ mod tests {
         Contact {
             id: id.into(),
             title: id.into(),
+            place: codebase.into(),
             codebase: codebase.into(),
             state,
             tokens,

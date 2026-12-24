@@ -89,7 +89,7 @@ impl OrganizerMode {
 /// What the organizer is: the info text of the clients.
 pub const ORGANIZER_INFO: &str = concat!(
     "The organizer is one extra agent session that keeps an eye on all your other sessions ",
-    "and on the RAM of this machine. It reports sessions that are stuck, wait for you, or ",
+    "and on the memory of this computer. It reports sessions that are stuck, wait for you, or ",
     "touch the same files, and it warns before the memory runs low. Pick how much it may do: ",
     "only report, or also act."
 );

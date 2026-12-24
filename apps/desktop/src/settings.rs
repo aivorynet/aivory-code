@@ -75,34 +75,44 @@ mod keys {
     pub const QUIET_HOURS: &str = "quietHours.on";
     pub const COFFEE_REMINDER: &str = "coffeeReminder";
     pub const START_WITH_SYSTEM: &str = "startWithSystem";
+
+    pub fn app(field: &str) -> String {
+        format!("app.{field}")
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Section {
+    General,
     Providers,
     Autopilot,
     Display,
-    Devices,
+    Computers,
+    Phones,
     Notifications,
     Account,
 }
 
 impl Section {
-    const ALL: [Section; 6] = [
+    const ALL: [Section; 8] = [
+        Section::General,
         Section::Providers,
         Section::Autopilot,
         Section::Display,
-        Section::Devices,
+        Section::Computers,
+        Section::Phones,
         Section::Notifications,
         Section::Account,
     ];
 
     fn label(self) -> &'static str {
         match self {
+            Section::General => "Start and tray",
             Section::Providers => "Providers and models",
             Section::Autopilot => "Autopilot",
             Section::Display => "Display",
-            Section::Devices => "Devices and pairing",
+            Section::Computers => "Computers",
+            Section::Phones => "Phones",
             Section::Notifications => "Notifications",
             Section::Account => "About and license",
         }
@@ -115,6 +125,12 @@ impl Section {
     /// The small text at the right of a nav item.
     fn count(self, view: &SettingsView) -> String {
         match self {
+            Section::General => if view.settings.start_with_system {
+                "on"
+            } else {
+                "off"
+            }
+            .to_string(),
             Section::Providers => view.providers.len().to_string(),
             Section::Autopilot => if view.settings.autopilot.on {
                 "enabled"
@@ -122,7 +138,8 @@ impl Section {
                 "disabled"
             }
             .to_string(),
-            Section::Devices => (view.daemons.len() + view.devices.len()).to_string(),
+            Section::Computers => view.daemons.len().to_string(),
+            Section::Phones => view.devices.len().to_string(),
             _ => String::new(),
         }
     }
@@ -150,14 +167,14 @@ const RULES: [Rule; 3] = [
     Rule {
         key: "maxRunning",
         label: "Max running sessions",
-        help: "Across all codebases and daemons.",
+        help: "On this computer, across all repos.",
         lo: Autopilot::MAX_RUNNING.0,
         hi: Autopilot::MAX_RUNNING.1,
         step: 1,
     },
     Rule {
         key: "maxPerCodebase",
-        label: "Max sessions per codebase",
+        label: "Max sessions per repo",
         help: "Keeps one repo from taking all slots.",
         lo: Autopilot::MAX_PER_CODEBASE.0,
         hi: Autopilot::MAX_PER_CODEBASE.1,
@@ -295,7 +312,7 @@ fn change_line(change: &ImportChange) -> String {
 /// The words over the list of an import.
 fn import_summary(report: &ImportReport) -> String {
     if !report.found {
-        return "No Claude Code settings file was found on this machine.".to_string();
+        return "No Claude Code settings file was found on this computer.".to_string();
     }
     match report.changes.len() {
         0 => "Nothing to change. AIVory Code and Claude Code agree.".to_string(),
@@ -700,6 +717,18 @@ pub struct SettingsScreen {
     themes: themes::ThemesPanel,
 }
 
+/// A button outside of Settings asked for the section Computers.
+#[derive(Default)]
+pub struct ComputersRequest(pub bool);
+
+impl gpui::Global for ComputersRequest {}
+
+/// Ask the shell to open Settings > Computers (any look, any button).
+pub fn request_computers(cx: &mut gpui::App) {
+    cx.set_global(ComputersRequest(true));
+    cx.refresh_windows();
+}
+
 impl SettingsScreen {
     pub fn new(model: Entity<Model>, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
@@ -708,8 +737,11 @@ impl SettingsScreen {
             section: match std::env::var("AIVORY_SETTINGS").as_deref() {
                 Ok("about") => Section::Account,
                 Ok("display") => Section::Display,
-                Ok("devices") => Section::Devices,
-                _ => Section::Providers,
+                Ok("computers" | "devices") => Section::Computers,
+                Ok("phones") => Section::Phones,
+                Ok("autopilot") => Section::Autopilot,
+                Ok("providers") => Section::Providers,
+                _ => Section::General,
             },
             view: None,
             load_error: None,
@@ -790,6 +822,8 @@ impl SettingsScreen {
                                 m.full_screen_hint = Some(std::time::Instant::now());
                             }
                             m.maximize_full_screen = max_full;
+                            m.app = Some(settings.app.clone());
+                            m.start_with_system = settings.start_with_system;
                             cx.notify();
                         });
                         let endpoint = this.model.read(cx).endpoint();
@@ -818,18 +852,23 @@ impl SettingsScreen {
         .detach();
     }
 
-    /// Open the pairing card (Devices and pairing). Every look's "Pair a phone" key lands here.
+    /// Open the pairing card (Phones). Every look's "Pair a phone" key lands here.
     pub fn open_pairing(&mut self, cx: &mut Context<Self>) {
-        self.select(Section::Devices, cx);
+        self.select(Section::Phones, cx);
+    }
+
+    /// Open the section Computers.
+    pub fn open_computers(&mut self, cx: &mut Context<Self>) {
+        self.select(Section::Computers, cx);
     }
 
     fn select(&mut self, section: Section, cx: &mut Context<Self>) {
         self.section = section;
         // Retry after an error too: the daemon can come back with pairing on.
-        if section == Section::Devices && self.pairing.is_none() {
+        if section == Section::Phones && self.pairing.is_none() {
             self.pair(cx);
         }
-        if section == Section::Devices {
+        if section == Section::Computers {
             self.load_peers(cx);
         }
         cx.notify();
@@ -998,7 +1037,7 @@ impl SettingsScreen {
                             Draft::info(format!("Added the agent {label}{version}."))
                         } else {
                             Draft::failure(format!(
-                                "Added the agent {label}, but the command was not found on this machine."
+                                "Added the agent {label}, but the command was not found on this computer."
                             ))
                         };
                         this.toast(text, cx);
@@ -1065,7 +1104,10 @@ impl SettingsScreen {
         cx.spawn(async move |this, cx| {
             if call.await.is_some() {
                 let _ = this.update(cx, |this, cx| {
-                    this.toast(Draft::info("aivoryd restarts. The app connects again."), cx)
+                    this.toast(
+                        Draft::info("The background service restarts. The app connects again."),
+                        cx,
+                    )
                 });
             }
         })
@@ -1454,7 +1496,12 @@ impl SettingsScreen {
         }
         for section in Section::ALL {
             let on = section == self.section;
-            let count = section.count(view);
+            let mut count = section.count(view);
+            // The paired computers are not in the view of the settings.
+            let paired = self.model.read(cx).fleet.count();
+            if section == Section::Computers && paired > 1 {
+                count = paired.to_string();
+            }
             nav = nav.child(
                 div()
                     .id(SharedString::from(format!("nav-{}", section.index())))
@@ -1829,6 +1876,78 @@ impl SettingsScreen {
         )
     }
 
+    /// How the app starts, stays in the tray and calls the user.
+    fn general_section(&self, view: &SettingsView, cx: &mut Context<Self>) -> Div {
+        let app = &view.settings.app;
+        let tray = if cfg!(target_os = "macos") {
+            "menu bar"
+        } else {
+            "tray"
+        };
+        let mut keys_row = vec!["alt+shift+a", "ctrl+alt+space"];
+        // A key that another client set shows too.
+        if !app.jump_key.is_empty() && !keys_row.contains(&app.jump_key.as_str()) {
+            keys_row.push(&app.jump_key);
+        }
+        let jump = keys_row
+            .into_iter()
+            .map(|k| Choice::new(crate::life::key_label(k), app.jump_key == k, json!(k)))
+            .chain(std::iter::once(Choice::new(
+                "Off",
+                app.jump_key.is_empty(),
+                json!(""),
+            )))
+            .collect();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(20.))
+            .child(section_head(
+                "Start and tray",
+                Some("AIVory Code can stay in the background and tell you when a session needs you."),
+            ))
+            .child(
+                card()
+                    .child(self.wrap_row(
+                        true,
+                        row_label(
+                            "Start with the system",
+                            format!("The app waits in the {tray} when you sign in. Phones and scheduled tasks work at once."),
+                        ),
+                        self.toggle(
+                            "gen-start",
+                            view.settings.start_with_system,
+                            keys::START_WITH_SYSTEM.to_string(),
+                            cx,
+                        ),
+                    ))
+                    .child(self.wrap_row(
+                        false,
+                        row_label(
+                            format!("Close to the {tray}"),
+                            "The close button hides the window. Off: it quits the app. The agents continue in both cases.",
+                        ),
+                        self.toggle("gen-tray", app.close_to_tray, keys::app("closeToTray"), cx),
+                    ))
+                    .child(self.wrap_row(
+                        false,
+                        row_label(
+                            "Keep the computer awake",
+                            "The computer does not sleep while an agent works.",
+                        ),
+                        self.toggle("gen-awake", app.keep_awake, keys::app("keepAwake"), cx),
+                    ))
+                    .child(self.wrap_row(
+                        false,
+                        row_label(
+                            "Key for the next waiting session",
+                            "It works in every program and opens the session that waits the longest.",
+                        ),
+                        self.seg("gen-key", &keys::app("jumpKey"), jump, false, cx),
+                    )),
+            )
+    }
+
     fn autopilot_section(&self, view: &SettingsView, cx: &mut Context<Self>) -> Div {
         let a = &view.settings.autopilot;
         let queued = self.model.read(cx).war.as_ref().map_or(0, |w| w.queued);
@@ -1868,6 +1987,19 @@ impl SettingsScreen {
                     "ap-queued",
                     a.start_queued,
                     keys::autopilot("startQueued"),
+                    cx,
+                ),
+            ))
+            .child(self.row(
+                false,
+                row_label(
+                    "Continue after a usage limit",
+                    "A session that stopped at a limit goes on when the limit ends. This spends tokens.",
+                ),
+                self.toggle(
+                    "ap-limit",
+                    a.continue_after_limit,
+                    keys::autopilot("continueAfterLimit"),
                     cx,
                 ),
             ))
@@ -2130,14 +2262,14 @@ impl SettingsScreen {
                 actions = actions.child(
                     div()
                         .id(SharedString::from(format!("scale-tip-{}", d.id)))
-                        .tooltip(ui::tip("How many sessions this daemon runs at once"))
+                        .tooltip(ui::tip("How many sessions run here at the same time"))
                         .child(stepper),
                 );
             }
             if buttons.shell {
                 actions = actions.child(
                     button(format!("shell-{}", d.id), "Open shell", false)
-                        .tooltip(ui::tip("Open a terminal in the folder of the daemon"))
+                        .tooltip(ui::tip("Open a terminal"))
                         .on_click(cx.listener(|this, _, _, cx| this.open_shell(cx))),
                 );
             }
@@ -2145,7 +2277,9 @@ impl SettingsScreen {
                 let id = d.id.clone();
                 actions = actions.child(
                     button(format!("restart-{}", d.id), "Restart", false)
-                        .tooltip(ui::tip("Restart aivoryd. The app connects again."))
+                        .tooltip(ui::tip(
+                            "Restart the background service. The app connects again.",
+                        ))
                         .on_click(
                             cx.listener(move |this, _, _, cx| this.restart_daemon(id.clone(), cx)),
                         ),
@@ -2224,12 +2358,16 @@ impl SettingsScreen {
                 .justify_center()
                 .text_size(crate::ui::ts(crate::theme::T_CAPTION))
                 .text_color(rgb(tk().muted))
-                .child(if self.pairing_busy { "…" } else { "no code" }),
+                .child(if self.pairing_busy {
+                    "…"
+                } else {
+                    "The code shows here"
+                }),
         };
         let code_line: Option<String> = match &self.pairing {
             Some((p, _)) => Some(code_text(&p.code, &self.model.read(cx).clock(p.expires))),
             None => self.pairing_error.as_ref().map(|_| {
-                "This daemon cannot pair a phone. Start it with `aivoryd serve --iroh`.".to_string()
+                "The phone link is off in the background service. It starts with `aivoryd serve --iroh`.".to_string()
             }),
         };
         let link = self
@@ -2255,7 +2393,7 @@ impl SettingsScreen {
                     .text_color(rgb(tk().ink_3))
                     .child(
                         "Open AIVory Code on the phone, tap Me › Pair, and scan this code. \
-                         The phone keeps its key in the Secure Enclave or the Android Keystore.",
+                         The key stays on the phone.",
                     ),
             );
         if let Some(line) = code_line {
@@ -2305,33 +2443,74 @@ impl SettingsScreen {
             .child(texts.flex_1())
     }
 
-    fn devices_section(&self, view: &SettingsView, cx: &mut Context<Self>) -> Div {
+    fn computers_section(&self, view: &SettingsView, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(20.))
+            .child(section_head(
+                "Computers",
+                Some("Agents and commands can run on every computer of yours that you add here."),
+            ))
+            .child(self.daemon_card(&view.daemons, view.settings.autopilot.max_running, cx))
+            .child(self.machines_card(cx))
+            .when(self.model.read(cx).fleet.count() > 1, |d| {
+                d.child(self.jobs_card(&view.settings.jobs, cx))
+            })
+    }
+
+    fn phones_section(&self, view: &SettingsView, cx: &mut Context<Self>) -> Div {
         let now = self.now(cx);
         div()
             .flex()
             .flex_col()
             .gap(px(20.))
             .child(section_head(
-                "Devices and pairing",
-                Some("Pair a phone here. Daemons run the agents; phones and other desktops connect to them through the hub."),
+                "Phones",
+                Some("See your agents and answer them from the phone. The link is end-to-end encrypted."),
             ))
             .child(self.pair_card(cx))
-            .child(self.daemon_card(&view.daemons, view.settings.autopilot.max_running, cx))
-            .child(card().child(self.wrap_row(
+            .child(self.phone_card(&view.devices, now, cx))
+    }
+
+    /// The limits for the commands of the paired computers here.
+    fn jobs_card(&self, jobs: &aivory_protocol::work::JobPrefs, cx: &mut Context<Self>) -> Div {
+        card()
+            .child(self.wrap_row(
                 true,
                 row_label(
-                    "Start with the system",
-                    "Start aivoryd when you sign in, so phones and scheduled tasks reach it. Off: the app starts it when it finds none.",
+                    "Commands of other computers",
+                    "A paired computer with the right can run commands here. Off: none can.",
                 ),
-                self.toggle(
-                    "dev-autostart",
-                    view.settings.start_with_system,
-                    keys::START_WITH_SYSTEM.to_string(),
+                self.toggle("jobs-on", jobs.on, "jobs.on".into(), cx),
+            ))
+            .child(self.wrap_row(
+                false,
+                row_label("At the same time", "More commands wait for their turn."),
+                self.stepper(
+                    "jobs-max",
+                    jobs.max.to_string(),
+                    "jobs.max".into(),
+                    i64::from(jobs.max),
+                    (1, 16, 1),
                     cx,
                 ),
-            )))
-            .child(self.phone_card(&view.devices, now, cx))
-            .child(self.machines_card(cx))
+            ))
+            .child(self.wrap_row(
+                false,
+                row_label(
+                    "Free memory for a command",
+                    "A command starts only when this much memory is free.",
+                ),
+                self.stepper(
+                    "jobs-free",
+                    format!("{} GB", jobs.min_free_gb),
+                    "jobs.minFreeGb".into(),
+                    i64::from(jobs.min_free_gb),
+                    (0, 64, 1),
+                    cx,
+                ),
+            ))
     }
 
     fn notifications_section(&self, view: &SettingsView, cx: &mut Context<Self>) -> Div {
@@ -2484,7 +2663,7 @@ impl Render for SettingsScreen {
         let Some(view) = self.view.clone() else {
             let text = match &self.load_error {
                 Some(error) => format!("Cannot read the settings: {error}"),
-                None => "Waits for aivoryd".to_string(),
+                None => "Starting…".to_string(),
             };
             return div()
                 .size_full()
@@ -2506,13 +2685,15 @@ impl Render for SettingsScreen {
         let narrow = width < NARROW;
         self.narrow = narrow;
         let body = match self.section {
+            Section::General => self.general_section(&view, cx),
             Section::Providers => self.providers_section(&view, narrow, cx),
             Section::Autopilot => self.autopilot_section(&view, cx),
             Section::Display => {
                 self.themes_ready(window, cx);
                 self.display_section(&view, cx)
             }
-            Section::Devices => self.devices_section(&view, cx),
+            Section::Computers => self.computers_section(&view, cx),
+            Section::Phones => self.phones_section(&view, cx),
             Section::Notifications => self.notifications_section(&view, cx),
             Section::Account => self.account_section(&view.account),
         };
@@ -2762,9 +2943,9 @@ mod tests {
     fn nav_counts_match_the_artboard() {
         let view = demo();
         let counts: Vec<String> = Section::ALL.iter().map(|s| s.count(&view)).collect();
-        assert_eq!(counts, ["5", "enabled", "", "5", "", ""]);
+        assert_eq!(counts, ["off", "5", "enabled", "", "3", "2", "", ""]);
         assert_eq!(Section::Account.label(), "About and license");
-        assert_eq!(Section::Devices.index(), 3);
+        assert_eq!(Section::Computers.index(), 4);
     }
 
     #[test]

@@ -391,6 +391,7 @@ fn a_field_that_a_newer_build_added_comes_from_the_defaults() {
             max_per_codebase: 2,
             start_queued: false,
             order: Autopilot::default().order,
+            continue_after_limit: false,
         }
     );
     let all = store.settings(&defaults()).unwrap();

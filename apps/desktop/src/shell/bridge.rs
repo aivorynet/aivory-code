@@ -42,10 +42,10 @@ impl Shell {
     fn bridge_facts(&self, cx: &Context<Self>) -> Facts {
         let model = self.model.read(cx);
         let status = match &model.link {
-            Link::Connecting => "aivoryd connecting".to_string(),
-            Link::Running if model.demo => "aivoryd running · demo".to_string(),
-            Link::Running => "aivoryd running".to_string(),
-            Link::Offline(_) => "aivoryd offline".to_string(),
+            Link::Connecting => "service starting".to_string(),
+            Link::Running if model.demo => "service running · demo".to_string(),
+            Link::Running => "service running".to_string(),
+            Link::Offline(_) => "service offline".to_string(),
         };
         let Some(war) = &model.war else {
             return Facts {
@@ -90,10 +90,11 @@ impl Shell {
         let facts = self.bridge_facts(cx);
         let shape = match self.screen {
             Screen::WarRoom => Shape::Planet,
+            Screen::Inbox | Screen::Tasks | Screen::Repos if self.bridge_full => Shape::Plain,
             Screen::Inbox | Screen::Tasks | Screen::Repos | Screen::Session(_) | Screen::Lens => {
                 Shape::Overview
             }
-            Screen::Settings if !self.bridge_full_settings => Shape::Overview,
+            Screen::Settings if !self.bridge_full => Shape::Overview,
             _ => Shape::Plain,
         };
         // The session that the Session entry opens: the open one, else the war room pick.
@@ -239,7 +240,7 @@ impl Shell {
         let heading = if shape == Shape::Plain {
             div()
                 .absolute()
-                .left(px(400.))
+                .left(px(522.))
                 .right(px(16.))
                 .top(px(6.))
                 .h(px(48.))
@@ -266,6 +267,8 @@ impl Shell {
             .map(|d| match (shape, &self.screen) {
                 // The war room and the session screen: the pills sit in the header, top right.
                 (Shape::Planet, _) => d.right(px(24.)).top(px(92.)),
+                // A full screen has its own header: the pills sit above it, on the left.
+                (Shape::Plain, _) => d.left(px(200.)).top(px(9.)),
                 _ => d.right(px(24.)).top(px(70.)),
             })
             // The session screen: a Back key in the header goes to the screen before.
@@ -418,8 +421,8 @@ impl Shell {
         fn handle(this: &mut Shell, event: &BridgeEvent, cx: &mut Context<Shell>) {
             match event {
                 BridgeEvent::OpenSession(id) => this.open_session(id, cx),
-                BridgeEvent::AllSettings => {
-                    this.bridge_full_settings = true;
+                BridgeEvent::Full => {
+                    this.bridge_full = true;
                     cx.notify();
                 }
                 BridgeEvent::PairPhone => this.open_pairing(cx),
@@ -473,7 +476,7 @@ impl Shell {
                     .as_ref()
                     .map(|(v, _)| v.clone().into_any_element())
             }
-            Screen::Inbox => {
+            Screen::Inbox if !self.bridge_full => {
                 if self.bridge_screens.inbox.is_none() {
                     let v = cx.new(|cx| BridgeInbox::new(model, cx));
                     let sub = cx.subscribe(&v, |t, _, e: &BridgeEvent, cx| handle(t, e, cx));
@@ -484,7 +487,7 @@ impl Shell {
                     .as_ref()
                     .map(|(v, _)| v.clone().into_any_element())
             }
-            Screen::Tasks => {
+            Screen::Tasks if !self.bridge_full => {
                 if self.bridge_screens.tasks.is_none() {
                     let v = cx.new(|cx| BridgeTasks::new(model, cx));
                     let sub = cx.subscribe(&v, |t, _, e: &BridgeEvent, cx| handle(t, e, cx));
@@ -495,7 +498,7 @@ impl Shell {
                     .as_ref()
                     .map(|(v, _)| v.clone().into_any_element())
             }
-            Screen::Repos => {
+            Screen::Repos if !self.bridge_full => {
                 if self.bridge_screens.repos.is_none() {
                     let v = cx.new(|cx| BridgeRepos::new(model, cx));
                     let sub = cx.subscribe(&v, |t, _, e: &BridgeEvent, cx| handle(t, e, cx));
@@ -506,7 +509,7 @@ impl Shell {
                     .as_ref()
                     .map(|(v, _)| v.clone().into_any_element())
             }
-            Screen::Settings if !self.bridge_full_settings => {
+            Screen::Settings if !self.bridge_full => {
                 if self.bridge_screens.settings.is_none() {
                     let v = cx.new(|cx| BridgeSettings::new(model, cx));
                     let sub = cx.subscribe(&v, |t, _, e: &BridgeEvent, cx| handle(t, e, cx));

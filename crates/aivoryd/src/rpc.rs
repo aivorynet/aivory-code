@@ -89,6 +89,14 @@ pub struct ResumeParams {
 /// Callback for events of a resumed session: summary, sequence number, event.
 pub type EventSink<'a> = &'a mut dyn FnMut(&SessionSummary, u64, AgentEvent) -> ControlFlow<()>;
 
+struct AgentToolSet(std::sync::Arc<dyn aivory_agents::mcp::AgentTools>);
+
+impl std::fmt::Debug for AgentToolSet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AgentToolSet")
+    }
+}
+
 #[derive(Debug)]
 pub struct Daemon {
     config: Config,
@@ -103,6 +111,10 @@ pub struct Daemon {
     mesh: Option<std::sync::Arc<crate::mesh::Mesh>>,
     /// `peers/share*`: live file sync of the mesh.
     files: Option<std::sync::Arc<crate::mesh_sync::FileSync>>,
+    /// `work/*`: jobs on the machines of the mesh.
+    work: Option<std::sync::Arc<crate::work::Work>>,
+    /// The tools of the live agents, before `run_on` comes to them.
+    tools: Option<AgentToolSet>,
     /// `code/*` and `ledger/*` (demo or live).
     code: Option<std::sync::Arc<crate::code::CodeService>>,
     /// `resources/memory`: the RAM samples of the machine and the agents.
@@ -137,6 +149,8 @@ impl Daemon {
             pairings: None,
             mesh: None,
             files: None,
+            work: None,
+            tools: None,
             code: None,
             resources: crate::resources::Sampler::default(),
         }
@@ -199,6 +213,26 @@ impl Daemon {
         self
     }
 
+    /// Run jobs on the machines of the mesh, for the user and for the live agents.
+    pub fn with_work(mut self, work: std::sync::Arc<crate::work::Work>) -> Self {
+        if let Some(live) = &self.live {
+            work.set_prefs(live.job_prefs());
+            let inbox = std::sync::Arc::downgrade(live);
+            work.set_inbox(Box::new(move |asks| {
+                if let Some(live) = inbox.upgrade() {
+                    live.set_peer_asks(asks);
+                }
+            }));
+        }
+        if let Some(tools) = &self.tools {
+            aivory_agents::mcp::set_default_tools(Some(std::sync::Arc::new(
+                crate::work::tool::WithJobs::new(std::sync::Arc::clone(&tools.0), &work),
+            )));
+        }
+        self.work = Some(work);
+        self
+    }
+
     /// Let `peers/*` use the machine mesh.
     pub fn with_mesh(mut self, mesh: std::sync::Arc<crate::mesh::Mesh>) -> Self {
         self.mesh = Some(mesh);
@@ -225,13 +259,14 @@ impl Daemon {
             std::sync::Arc::clone(&resolver),
         );
         let coord_tools = crate::coord::CoordTools::new(crate::coord::hub_for(&db));
-        aivory_agents::mcp::set_default_tools(Some(std::sync::Arc::new(
-            crate::coord::ToolSet::new(
+        let tools: std::sync::Arc<dyn aivory_agents::mcp::AgentTools> =
+            std::sync::Arc::new(crate::coord::ToolSet::new(
                 std::sync::Arc::new(code_tools),
                 std::sync::Arc::new(coord_tools),
-            ),
-        )));
+            ));
+        aivory_agents::mcp::set_default_tools(Some(std::sync::Arc::clone(&tools)));
         Self {
+            tools: Some(AgentToolSet(tools)),
             live: Some(live),
             code: Some(std::sync::Arc::new(crate::code::CodeService::live(
                 core, resolver,
@@ -379,7 +414,18 @@ impl Daemon {
                 params["key"].as_str(),
                 Some("display.look" | "display.customTheme")
             );
+        let limits = method == "settings/set"
+            && params["key"]
+                .as_str()
+                .is_some_and(|k| k.starts_with("jobs"));
         let result = self.dispatch(method, params, &id, out);
+        if limits
+            && let Some(work) = &self.work
+            && let Ok(Some(settings)) = &result
+            && let Ok(prefs) = serde_json::from_value(settings["jobs"].clone())
+        {
+            work.set_prefs(prefs);
+        }
         if selects && result.is_ok() {
             self.themes
                 .notify(aivory_protocol::theme::ThemeChangeReason::Select, None);
@@ -430,10 +476,26 @@ impl Daemon {
         if method.starts_with("peers/") {
             return self.peers(method, params).map(Some);
         }
+        if method.starts_with("work/") {
+            return self.jobs(method, params).map(Some);
+        }
+        if method == "inbox/answer"
+            && let Some(work) = &self.work
+            && let Some(id) = params.get("id").and_then(Value::as_str)
+            && id.starts_with(crate::work::ASK_PREFIX)
+        {
+            let option = params.get("option").and_then(Value::as_str);
+            return work
+                .answer_ask(id, option)
+                .map(|item| Some(json!(item)))
+                .map_err(|e| RpcError::new(aivory_protocol::rpc::code::STALE_ASK, e));
+        }
+        // The app and the paired phones of the user reach the other computers. A peer does not:
+        // its call must not go on to a third machine.
         if let Some(mesh) = &self.mesh
-            && matches!(
+            && !matches!(
                 crate::remote::current_caller(),
-                crate::remote::Caller::Local
+                crate::remote::Caller::Peer(_)
             )
             && let Some(result) = crate::mesh_host::route(mesh, method, &params)
         {
@@ -758,6 +820,13 @@ const LOCAL_ONLY: &[&str] = &[
     "peers/list",
     "peers/check",
     "peers/remove",
+    "peers/right",
+    "work/start",
+    "work/list",
+    "work/get",
+    "work/log",
+    "work/stop",
+    "work/forget",
     "peers/call",
     "peers/share",
     "peers/unshare",
@@ -883,6 +952,10 @@ impl Daemon {
                 mesh.remove(&p.id).map_err(failed)?;
                 json!({ "ok": true })
             }
+            "peers/right" => {
+                let p: aivory_protocol::work::PeerRightParams = parse_params(params)?;
+                json!(mesh.set_right(&p.id, p.right).map_err(failed)?)
+            }
             _ => {
                 return Err(RpcError::new(
                     METHOD_NOT_FOUND,
@@ -891,6 +964,51 @@ impl Daemon {
             }
         };
         Ok(value)
+    }
+
+    /// `work/*`: jobs on the machines of the mesh.
+    fn jobs(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+        use aivory_protocol::work::{WorkLogParams, WorkRef, WorkStartParams};
+        let Some(work) = &self.work else {
+            return Err(RpcError::new(
+                NOT_AVAILABLE,
+                format!(
+                    "'{method}' needs the iroh link; start the daemon with `aivoryd serve --iroh`"
+                ),
+            ));
+        };
+        let failed = |e: String| RpcError::new(SERVER_ERROR, e);
+        Ok(match method {
+            "work/start" => {
+                let p: WorkStartParams = parse_params(params)?;
+                json!(work.begin(p).map_err(failed)?)
+            }
+            "work/list" => {
+                let _: Empty = parse_params(params)?;
+                json!(work.list())
+            }
+            "work/log" => {
+                let p: WorkLogParams = parse_params(params)?;
+                json!(work.log(&p).map_err(failed)?)
+            }
+            "work/get" | "work/stop" | "work/forget" => {
+                let p: WorkRef = parse_params(params)?;
+                match method {
+                    "work/get" => json!(work.get(&p.id).map_err(failed)?),
+                    "work/stop" => json!(work.stop(&p.id).map_err(failed)?),
+                    _ => {
+                        work.forget(&p.id).map_err(failed)?;
+                        json!({ "ok": true })
+                    }
+                }
+            }
+            _ => {
+                return Err(RpcError::new(
+                    METHOD_NOT_FOUND,
+                    format!("unknown method '{method}'"),
+                ));
+            }
+        })
     }
 
     /// `daemon/restart`: only the local daemon restarts. A remote daemon of the demo answers

@@ -31,6 +31,7 @@ pub mod settings;
 pub mod tasks;
 pub mod theme;
 pub mod warroom;
+pub mod work;
 
 pub use actions::*;
 pub use common::*;

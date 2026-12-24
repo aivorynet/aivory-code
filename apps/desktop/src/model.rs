@@ -18,8 +18,12 @@ pub enum Link {
     Offline(String),
 }
 
+/// How long the first start of the daemon may take before the app calls it offline.
+const FIRST_START: std::time::Duration = std::time::Duration::from_secs(25);
+
 pub struct Model {
     pub link: Link,
+    born: std::time::Instant,
     /// What the daemon told when the link came up (its host and working folder).
     pub info: Option<DaemonInfo>,
     /// The daemon serves the demo data: clocks show daemon time (UTC), as the artboards.
@@ -35,6 +39,14 @@ pub struct Model {
     /// The providers that the daemon can run, with their models (from `settings/get`). The
     /// composer controls of every look list them.
     pub providers: Vec<(String, Vec<String>)>,
+    /// How the app lives on the computer (Settings, "Start and tray"). `None` until the first
+    /// answer of the daemon.
+    pub app: Option<aivory_protocol::AppPrefs>,
+    pub start_with_system: bool,
+    /// The other computers of the user, and the jobs on them.
+    pub fleet: crate::fleet::Fleet,
+    /// What happened while the user was away: a card over every screen shows it.
+    pub away: Option<crate::away::Away>,
     /// When the owner turned on `maximize_full_screen`: the shell shows the F11 hint for 5 s.
     pub full_screen_hint: Option<std::time::Instant>,
     /// `--stress N`: copy live sessions until N are live (performance checks).
@@ -43,6 +55,8 @@ pub struct Model {
     demo_sessions: Option<usize>,
     /// The demo sessions that `demo_sessions` took away; a delta does not bring them back.
     demo_dropped: std::collections::HashSet<String>,
+    /// The sessions with an ask that run in a terminal of the user (see [`answerable`]).
+    terminal: std::collections::HashSet<String>,
     /// `--fps`: redraw every frame and log the frame rate.
     pub fps: bool,
     /// `--demo-rich`: sample transcripts with markdown, diffs, colors and todos.
@@ -60,6 +74,7 @@ pub struct Model {
     _feed: Task<()>,
     _drafts: Task<()>,
     _coffee: Task<()>,
+    _fleet: Task<()>,
 }
 
 impl Model {
@@ -131,8 +146,15 @@ impl Model {
                 cx.background_executor().timer(notice::COFFEE_RETRY).await;
             }
         });
+        if crate::review::store_build() {
+            crate::review::remember_first_seen(
+                &crate::review::path(),
+                chrono::Utc::now().timestamp(),
+            );
+        }
         Self {
             link: Link::Connecting,
+            born: std::time::Instant::now(),
             info: None,
             demo: false,
             war: None,
@@ -140,12 +162,17 @@ impl Model {
             background: Display::default().background,
             maximize_full_screen: false,
             providers: Vec::new(),
+            app: None,
+            start_with_system: false,
+            fleet: Default::default(),
+            away: None,
             full_screen_hint: None,
             stress,
             demo_sessions: std::env::var("AIVORY_DEMO_SESSIONS")
                 .ok()
                 .and_then(|v| v.trim().parse().ok()),
             demo_dropped: Default::default(),
+            terminal: Default::default(),
             fps,
             rich,
             scroll_row,
@@ -157,6 +184,7 @@ impl Model {
             _feed: feed,
             _drafts: notices,
             _coffee: coffee,
+            _fleet: crate::fleet::watch(cx),
         }
     }
 
@@ -167,6 +195,7 @@ impl Model {
         let (drafts, _) = unbounded::<Draft>();
         Self {
             link: Link::Running,
+            born: std::time::Instant::now(),
             info: None,
             demo: true,
             war: None,
@@ -174,10 +203,15 @@ impl Model {
             background: Display::default().background,
             maximize_full_screen: false,
             providers: Vec::new(),
+            app: None,
+            start_with_system: false,
+            fleet: Default::default(),
+            away: None,
             full_screen_hint: None,
             stress: 0,
             demo_sessions: None,
             demo_dropped: Default::default(),
+            terminal: Default::default(),
             fps: false,
             rich: false,
             scroll_row: None,
@@ -189,6 +223,7 @@ impl Model {
             _feed: Task::ready(()),
             _drafts: Task::ready(()),
             _coffee: Task::ready(()),
+            _fleet: Task::ready(()),
         }
     }
 
@@ -238,6 +273,9 @@ impl Model {
                         .filter(|p| p.status != aivory_protocol::ProviderStatus::Off)
                         .map(|p| (p.id.clone(), p.models.clone()))
                         .collect();
+                    this.app = Some(view.settings.app.clone());
+                    this.start_with_system = view.settings.start_with_system;
+                    cx.notify();
                     if this.background != view.settings.display.background {
                         this.background = view.settings.display.background;
                         cx.notify();
@@ -250,6 +288,10 @@ impl Model {
 
     /// Show a notice. It hides after [`notice::HIDE_AFTER`]; at most [`notice::MAX_OPEN`] show.
     pub fn notify_user(&mut self, draft: Draft, cx: &mut Context<Self>) {
+        // The rating request shows only when the rule allows it.
+        if draft.kind == notice::Kind::Review && !self.take_review() {
+            return;
+        }
         // The same text twice in a row is one notice (a failing call in a loop).
         if self.notices.iter().any(|n| n.text.as_ref() == draft.text) {
             return;
@@ -265,17 +307,44 @@ impl Model {
         while self.notices.len() > notice::MAX_OPEN {
             self.notices.remove(0);
         }
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(notice::HIDE_AFTER).await;
-            let _ = this.update(cx, |this, cx| this.dismiss_notice(id, cx));
-        })
-        .detach();
+        if !draft.kind.stays() {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(notice::HIDE_AFTER).await;
+                let _ = this.update(cx, |this, cx| this.dismiss_notice(id, cx));
+            })
+            .detach();
+        }
         cx.notify();
+    }
+
+    /// Ask for a rating now? It records the version when the answer is yes.
+    fn take_review(&self) -> bool {
+        // No failure on screen, no coffee hint, no decision that waits.
+        let calm = !self.demo
+            && self.link == Link::Running
+            && self.war.as_ref().is_some_and(|war| war.inbox_open == 0)
+            && self
+                .notices
+                .iter()
+                .all(|n| n.kind != notice::Kind::Failure && n.help.is_none());
+        crate::review::store_build()
+            && crate::review::take(
+                &crate::review::path(),
+                true,
+                calm,
+                chrono::Utc::now().timestamp(),
+                env!("CARGO_PKG_VERSION"),
+            )
     }
 
     pub fn dismiss_notice(&mut self, id: u64, cx: &mut Context<Self>) {
         self.notices.retain(|n| n.id != id);
         cx.notify();
+    }
+
+    /// True when aivoryd runs the process of this session, so it can pause, park and stop it.
+    pub fn owns(&self, p: &aivory_protocol::Pane) -> bool {
+        p.controlled && !self.terminal.contains(&p.id)
     }
 
     fn on_event(&mut self, event: Event, cx: &mut Context<Self>) {
@@ -289,7 +358,7 @@ impl Model {
                 self.info = Some(info);
                 self.refresh_display(cx);
                 if back {
-                    self.notify_user(Draft::info("aivoryd is back. The link is up again."), cx);
+                    self.notify_user(Draft::info("The background service answers again."), cx);
                 }
             }
             Event::Subscribed(sub) => {
@@ -304,30 +373,39 @@ impl Model {
                         self.demo_dropped = fit_demo(&mut snapshot, n);
                     }
                     self.war = Some(snapshot);
+                    self.terminal.clear();
                 }
                 if let Some(war) = &mut self.war {
                     for note in &sub.deltas {
                         war.apply(note.seq, &note.delta);
+                        fresh(&note.delta, &mut self.terminal);
                     }
                     war.sessions.retain(|s| !self.demo_dropped.contains(&s.id));
-                    answerable(war);
+                    answerable(war, &mut self.terminal);
                 }
             }
             Event::Delta(note) => {
                 if let Some(war) = &mut self.war {
                     war.apply(note.seq, &note.delta);
+                    fresh(&note.delta, &mut self.terminal);
                     if !self.demo_dropped.is_empty() {
                         war.sessions.retain(|s| !self.demo_dropped.contains(&s.id));
                     }
-                    answerable(war);
+                    answerable(war, &mut self.terminal);
                 }
             }
             Event::Offline(reason) => {
+                // The daemon needs a moment at the first start: that is no error yet.
+                if self.info.is_none() && self.born.elapsed() < FIRST_START {
+                    return;
+                }
                 let dropped = self.link == Link::Running;
                 self.link = Link::Offline(reason);
                 if dropped {
                     self.notify_user(
-                        Draft::failure("aivoryd does not answer. The app tries to connect again."),
+                        Draft::failure(
+                            "The background service does not answer. The app tries again.",
+                        ),
                         cx,
                     );
                 }
@@ -343,8 +421,16 @@ impl Model {
         M::Result: Send + 'static,
     {
         let endpoint = self.endpoint.clone();
-        cx.background_executor()
-            .spawn(async move { daemon::call::<M>(&endpoint, &params) })
+        let first = self
+            .info
+            .is_none()
+            .then(|| cx.background_executor().clone());
+        cx.background_executor().spawn(async move {
+            if let Some(executor) = first {
+                daemon::ready(&endpoint, &executor).await;
+            }
+            daemon::call::<M>(&endpoint, &params)
+        })
     }
 
     /// Fire and forget. A failure shows to the user as a notice, and goes to the log.
@@ -377,9 +463,19 @@ impl Model {
         let drafts = self.drafts.clone();
         // Before the first connect the screens say "Starting aivoryd": no toast per failed call.
         let quiet = self.info.is_none();
+        let executor = cx.background_executor().clone();
         cx.background_executor().spawn(async move {
+            if quiet {
+                daemon::ready(&endpoint, &executor).await;
+            }
             match daemon::call::<M>(&endpoint, &params) {
-                Ok(result) => Some(result),
+                Ok(result) => {
+                    let sent = serde_json::to_value(&params).unwrap_or_default();
+                    if crate::review::is_success(M::NAME, &sent) {
+                        let _ = drafts.unbounded_send(crate::review::draft());
+                    }
+                    Some(result)
+                }
                 Err(e) => {
                     eprintln!("aivory: {} failed: {e:#}", M::NAME);
                     if !quiet {
@@ -395,8 +491,11 @@ impl Model {
     /// sessions for the first time (a large store takes a while).
     pub fn wait_text(&self) -> &'static str {
         match self.link {
-            Link::Running => "aivoryd reads your sessions. The first scan can take a minute.",
-            Link::Connecting | Link::Offline(_) => "Starting aivoryd…",
+            Link::Running => "Reading your sessions. The first time can take a minute.",
+            Link::Connecting => "Starting…",
+            Link::Offline(_) => {
+                "The background service does not start. Quit AIVory Code in the tray, then start it again."
+            }
         }
     }
 
@@ -487,18 +586,51 @@ fn fit_demo(war: &mut WarRoom, n: usize) -> std::collections::HashSet<String> {
 /// aivoryd answers an open ask of every session: a session in the user's own terminal is
 /// resumed through its CLI (`--resume`). So the looks show the answer controls for every
 /// session with an ask; `controlled` stays false for the others (no pause or stop there).
-fn answerable(war: &mut aivory_protocol::WarRoom) {
+/// `terminal` gets the sessions that changed: Stop, Park and a notification need the truth
+/// ([`Model::owns`]).
+fn answerable(war: &mut WarRoom, terminal: &mut std::collections::HashSet<String>) {
     for s in &mut war.sessions {
-        if s.ask.is_some() {
+        if s.ask.is_some() && !s.controlled {
             s.controlled = true;
+            terminal.insert(s.id.clone());
         }
     }
+}
+
+/// A delta brings the true `controlled` of its session.
+fn fresh(delta: &aivory_protocol::rpc::Delta, terminal: &mut std::collections::HashSet<String>) {
+    match delta {
+        aivory_protocol::rpc::Delta::Session { session } => terminal.remove(&session.id),
+        aivory_protocol::rpc::Delta::SessionRemoved { id } => terminal.remove(id),
+        _ => false,
+    };
 }
 
 #[cfg(test)]
 mod demo_tests {
     use super::*;
     use aivory_protocol::demo::Demo;
+
+    #[test]
+    fn an_ask_in_a_terminal_is_answerable_but_not_ours() {
+        let mut war = Demo::new().war_room;
+        let pane = war.sessions.iter_mut().find(|s| s.ask.is_some()).unwrap();
+        pane.controlled = false;
+        let mut session = pane.clone();
+        let mut terminal = Default::default();
+        answerable(&mut war, &mut terminal);
+        assert!(war.session(&session.id).unwrap().controlled);
+        assert!(terminal.contains(&session.id));
+        // aivoryd continues it: the next delta says so.
+        session.controlled = true;
+        let delta = aivory_protocol::rpc::Delta::Session {
+            session: Box::new(session),
+        };
+        fresh(&delta, &mut terminal);
+        war.apply(war.now as u64, &delta);
+        answerable(&mut war, &mut terminal);
+        assert!(terminal.is_empty());
+    }
 
     fn live(war: &WarRoom) -> usize {
         war.sessions.iter().filter(|s| s.state.is_live()).count()

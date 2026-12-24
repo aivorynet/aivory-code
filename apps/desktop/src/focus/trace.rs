@@ -230,7 +230,7 @@ impl FocusScreen {
             .bg(rgb(tk().card));
         let body = match &self.trace.load {
             Load::Loading => note("Loading…"),
-            Load::Unavailable => note("The span trace is not available from this daemon yet."),
+            Load::Unavailable => note("The span trace is not available yet."),
             Load::Failed(e) => note(format!("The span trace cannot be loaded: {e}")),
             Load::Ready(t) if t.spans.is_empty() => note("The session has no spans yet."),
             Load::Ready(_) => div()

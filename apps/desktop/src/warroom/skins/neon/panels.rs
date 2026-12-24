@@ -16,6 +16,7 @@ use super::city::{
 use super::hud::{button, frame, hex, tag, wait_code};
 use super::{Dock, NeonState};
 use crate::console::display::{DKind, steps};
+use crate::fleet::Place as _;
 use crate::theme::tk;
 use crate::ui;
 use crate::ui::sw as s;
@@ -355,7 +356,7 @@ fn sessions_panel(
                                 .truncate()
                                 .text_size(ui::ts(T_LABEL))
                                 .text_color(rgb(MIST))
-                                .child(format!("{} · {}", q.codebase, doing(q))),
+                                .child(format!("{} · {}", q.place(), doing(q))),
                         ),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -366,12 +367,12 @@ fn sessions_panel(
     }
     if total > shown {
         p = p.child(
-            div()
+            crate::roster::more("neon-more", div())
                 .px(s(PAD))
                 .pt(s(4.))
                 .text_size(ui::ts(T_LABEL))
                 .text_color(rgb(MIST))
-                .child(format!("+{} more sessions", total - shown)),
+                .child(format!("+{} more sessions. Show all.", total - shown)),
         );
     }
     if total == 0 {
@@ -437,7 +438,7 @@ fn decision_panel(
                 .text_size(ui::ts(T_LABEL))
                 .text_color(rgb(MIST))
                 .truncate()
-                .child(format!("{} · {} / {}", p.provider, p.codebase, part_of(p))),
+                .child(format!("{} · {} / {}", p.provider, p.place(), part_of(p))),
         )
         .child(
             div()
@@ -567,7 +568,7 @@ fn decision_panel(
 fn budget_cell(war: &WarRoom) -> Div {
     let live: Vec<&Pane> = war.sessions.iter().filter(|s| s.state.is_live()).collect();
     let tokens: u64 = live.iter().map(|s| s.tokens).sum();
-    let cost: f64 = live.iter().map(|s| s.cost).sum();
+    let cost: f64 = live.iter().map(|s| s.cost).sum::<f64>() + 0.0;
     let mut cell = div()
         .w(s(280.))
         .flex_none()

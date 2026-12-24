@@ -66,6 +66,9 @@ impl Machine {
         );
         let host = aivoryd::mesh_host::DaemonHost::new(&daemon);
         mesh.set_host(Arc::clone(&host) as Arc<dyn aivoryd::mesh::MeshHost>);
+        if let Some(live) = daemon.live_backend() {
+            live.set_elsewhere(Arc::new(aivoryd::mesh_host::Away(Arc::clone(&mesh))));
+        }
         let link = IrohLink::start(
             Arc::clone(&daemon),
             pairings,
@@ -178,6 +181,34 @@ fn two_machines_pair_link_and_unpair() {
 }
 
 #[test]
+fn a_removed_peer_that_never_stops_calling_loses_its_access() {
+    let a = Machine::start("xa");
+    let b = Machine::start("xb");
+    let invite = a.mesh.invite().expect("invite");
+    b.mesh.join(&invite.url).expect("join");
+    let (a_node, b_node) = (a.node(), b.node());
+    b.wait("B sees A online", |l| {
+        l.peers.iter().any(|p| p.id == a_node && p.online)
+    });
+    let call = || {
+        b.mesh
+            .call(&a_node, "daemon/info", serde_json::json!({}))
+            .is_ok()
+    };
+    assert!(call(), "a paired machine may call");
+
+    // B calls faster than the removal timer of A can fire. No call after the removal works.
+    a.mesh.remove(&b_node).expect("remove");
+    let start = Instant::now();
+    let mut answered = 0;
+    while start.elapsed() < Duration::from_secs(4) {
+        answered += u32::from(call());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(answered, 0, "A answered a removed machine");
+}
+
+#[test]
 fn a_peer_reports_its_state_and_runs_work() {
     let a = Machine::start("ra");
     let b = Machine::start("rb");
@@ -231,8 +262,19 @@ fn a_peer_reports_its_state_and_runs_work() {
         .to_string();
     assert!(id.starts_with(&format!("@{}/", &a_node[..8])), "{id}");
     if result["session"].is_string() {
-        let history = b.rpc("session/history", serde_json::json!({ "id": id }));
+        let params = serde_json::json!({ "id": id });
+        let history = b.rpc("session/history", params.clone());
         assert!(history.get("result").is_some(), "{history}");
+        // A phone that is paired with B opens the session on A too. A third machine does not.
+        use aivoryd::remote::{Caller, as_caller};
+        let phone = as_caller(Caller::Device("phone".into()), || {
+            b.rpc("session/history", params.clone())
+        });
+        assert!(phone.get("result").is_some(), "{phone}");
+        let third = as_caller(Caller::Peer("c".into()), || {
+            b.rpc("session/history", params)
+        });
+        assert!(third.get("error").is_some(), "{third}");
     }
     let _ = b_node;
 }
@@ -359,6 +401,141 @@ fn the_war_room_shows_the_sessions_of_the_peers() {
     );
     live.merge_peer(node8, "", None);
     assert!(sessions(&a).iter().all(|p| p["machine"].is_null()));
+}
+
+/// The Inbox here answers the question of an agent on the other computer.
+#[test]
+fn the_inbox_answers_a_question_of_the_other_computer() {
+    let a = Machine::start_live("ia");
+    let b = Machine::start("ib");
+    let invite = a.mesh.invite().expect("invite");
+    b.mesh.join(&invite.url).expect("join");
+    let b_node = b.node();
+    a.wait("A has B online", |_| a.mesh.online().contains(&b_node));
+    a.host.mirror_once(&a.mesh);
+    let prefix = format!("@{}/", &b_node[..8]);
+    let open = || -> Vec<serde_json::Value> {
+        let list = a.rpc("inbox/list", serde_json::json!({}));
+        list["result"]["items"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|i| {
+                i["session"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .starts_with(&prefix)
+            })
+            .collect()
+    };
+    let items = open();
+    let item = items
+        .iter()
+        .find(|i| i["kind"] == "permission")
+        .expect("the demo machine asks for a permission");
+    let id = item["id"].as_str().unwrap().to_string();
+    assert!(id.starts_with(&prefix), "{id}");
+    let given = a.rpc(
+        "inbox/answer",
+        serde_json::json!({ "id": id, "option": item["options"][0] }),
+    );
+    assert!(given["error"].is_null(), "{given}");
+    a.host.mirror_once(&a.mesh);
+    assert!(
+        open().iter().all(|i| i["id"] != id.as_str()),
+        "{id} is still open"
+    );
+
+    // Park works on a session there too.
+    let snap = a.rpc("warroom/snapshot", serde_json::json!({}));
+    let session = snap["result"]["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| {
+            p["state"] == "working" && p["id"].as_str().unwrap_or_default().starts_with(&prefix)
+        })
+        .expect("a working session")["id"]
+        .clone();
+    let parked = a.rpc("session/park", serde_json::json!({ "id": session }));
+    assert!(parked["error"].is_null(), "{parked}");
+}
+
+/// A task of the board runs on the other computer when that is its choice, and the task then
+/// names the session and the computer. A repo that is not there: an error that says so.
+#[test]
+fn a_task_runs_on_the_other_computer() {
+    let a = Machine::start_live("ta");
+    let b = Machine::start("tb");
+    let invite = a.mesh.invite().expect("invite");
+    b.mesh.join(&invite.url).expect("join");
+    let b_node = b.node();
+    let list = a.wait("A has the state of B", |l| {
+        l.peers.iter().any(|p| p.id == b_node && p.state.is_some())
+    });
+    let there = list.peers[0].state.clone().unwrap().codebases[0]
+        .name
+        .clone();
+    // The sample machine knows its own parts only.
+    let snap = b.rpc("warroom/snapshot", serde_json::json!({}));
+    let part = snap["result"]["codebases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == there.as_str())
+        .unwrap()["parts"][0]["name"]
+        .clone();
+    for name in [there.as_str(), "only-here"] {
+        let dir = a.dir.join("repos").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let made = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&dir)
+            .status();
+        assert!(made.unwrap().success());
+        let added = a.rpc("repos/add", serde_json::json!({ "path": dir }));
+        assert!(added["error"].is_null(), "{added}");
+    }
+    let create = |codebase: &str, when: &str, node: &str| {
+        a.rpc(
+            "tasks/create",
+            serde_json::json!({ "title": "t", "codebase": codebase, "part": part,
+                "playbook": "feature", "prompt": "p", "when": when, "node": node }),
+        )
+    };
+    let started = create(&there, "now", &b_node);
+    let task = &started["result"];
+    assert_eq!(task["column"], "working", "{started}");
+    assert_eq!(task["node"], &b_node[..8], "{started}");
+    let session = task["sessions"][0]["session"].as_str().unwrap();
+    assert!(
+        session.starts_with(&format!("@{}/", &b_node[..8])),
+        "{session}"
+    );
+
+    // The board follows the session: B reports it with the task.
+    a.host.mirror_once(&a.mesh);
+    let snap = a.rpc("warroom/snapshot", serde_json::json!({}));
+    let panes = snap["result"]["sessions"].as_array().unwrap();
+    assert!(panes.iter().any(|p| p["id"] == session), "{session}");
+
+    let missing = create("only-here", "now", &b_node);
+    let text = missing["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        text.contains("does not have the repo only-here"),
+        "{missing}"
+    );
+
+    // A planned task changes its computer.
+    let planned = create(&there, "queue", "auto");
+    assert_eq!(planned["result"]["node"], "auto", "{planned}");
+    let id = planned["result"]["id"].clone();
+    let here = a.rpc(
+        "tasks/update",
+        serde_json::json!({ "id": id, "node": "local" }),
+    );
+    assert!(here["result"]["node"].is_null(), "{here}");
 }
 
 /// `machines/list`: this machine first, then each peer with the look that it sent in its ping.

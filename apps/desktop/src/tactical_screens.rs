@@ -871,7 +871,7 @@ impl Render for TacticalRepos {
         let Some(war) = self.model.read(cx).war.clone() else {
             return frame(Frame {
                 title: "REPOS".into(),
-                kicker: "WAITING FOR THE DAEMON".into(),
+                kicker: "STARTING".into(),
                 stats: Vec::new(),
                 menu: menu_end(Vec::new(), None, full),
                 body: entry("No data yet.").into_any_element(),
@@ -1318,9 +1318,9 @@ fn look_text(look: aivory_protocol::Look) -> &'static str {
             "See-through glass panels on a deep blue field. Calm, with one strand per session."
         }
         Look::Tactical => {
-            "A military terminal: a calm radar of your sessions, amber when one needs you, cyan for live work. Bearing is the codebase, range is the time since the last move."
+            "A military terminal: a calm radar of your sessions, amber when one needs you, cyan for live work. Bearing is the repo, range is the time since the last move."
         }
-        Look::Command => "A command console: a map of units per codebase and a command sidebar.",
+        Look::Command => "A command console: a map of units per repo and a command sidebar.",
     }
 }
 
@@ -1442,7 +1442,7 @@ impl Render for TacticalSettings {
                     .child(look_thumb(shown))
                     .child(entry(look_text(shown)))
                     .child(entry(
-                        "A look replaces the frame, the colors and the fonts of every screen. The choice is saved in the settings of the daemon.",
+                        "A look replaces the frame, the colors and the fonts of every screen. The choice is saved.",
                     ));
                 if let Some(w) = war.as_ref() {
                     right = right.child(label(format!(

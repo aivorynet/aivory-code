@@ -61,14 +61,23 @@ pub fn start_demo() -> anyhow::Result<Endpoint> {
 /// Runs on its own thread; the feed thread connects when the daemon is up.
 pub fn ensure_daemon(name: String, endpoint: Endpoint) {
     thread::spawn(move || {
-        if call::<method::DaemonInfoMethod>(&endpoint, &Empty {}).is_ok() {
-            return;
-        }
-        if let Err(e) = spawn_daemon(&name) {
-            eprintln!("aivory: cannot start aivoryd: {e:#}");
+        // Two starts at the same time (the system and the app) can fail both: look again.
+        for _ in 0..START_TRIES {
+            if call::<method::DaemonInfoMethod>(&endpoint, &Empty {}).is_ok() {
+                return;
+            }
+            if let Err(e) = spawn_daemon(&name) {
+                eprintln!("aivory: cannot start aivoryd: {e:#}");
+                return;
+            }
+            thread::sleep(START_WAIT);
         }
     });
 }
+
+/// How often the app starts aivoryd, and how long it waits for each start.
+const START_TRIES: u32 = 4;
+const START_WAIT: Duration = Duration::from_secs(12);
 
 fn spawn_daemon(name: &str) -> anyhow::Result<()> {
     let exe = std::env::current_exe()?;
@@ -87,6 +96,17 @@ fn spawn_daemon(name: &str) -> anyhow::Result<()> {
     aivoryd::autostart::background(&mut cmd);
     cmd.spawn()?;
     Ok(())
+}
+
+/// Wait until the daemon takes a connection. At the first start it needs a moment, and a screen
+/// that asks too early would keep the error. Ends after 20 seconds in any case.
+pub async fn ready(endpoint: &Endpoint, executor: &gpui::BackgroundExecutor) {
+    for _ in 0..100 {
+        if call::<method::DaemonInfoMethod>(endpoint, &Empty {}).is_ok() {
+            return;
+        }
+        executor.timer(Duration::from_millis(200)).await;
+    }
 }
 
 /// Call one method on its own short connection. Blocking: run it on the background executor.

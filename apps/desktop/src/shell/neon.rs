@@ -138,6 +138,8 @@ impl Shell {
             .gap(ui::sw(8.))
             .font_weight(FontWeight::BOLD)
             .text_size(ui::ts(T_LABEL));
+        // The computers take the place of the idle count.
+        let more = !self.model.read(cx).fleet.peers.is_empty();
         if let Some(c) = counts {
             line = line
                 .child(part(
@@ -149,7 +151,7 @@ impl Shell {
                 .child(sep())
                 .child(part(
                     "nc-wait",
-                    format!("{} WAIT FOR YOU", c.needs_you),
+                    format!("{} WAIT{}", c.needs_you, if more { "" } else { " FOR YOU" }),
                     if c.needs_you > 0 { RED } else { MIST },
                     Screen::Inbox,
                 ))
@@ -159,14 +161,23 @@ impl Shell {
                     format!("{} FAULT", c.error),
                     if c.error > 0 { YELLOW } else { MIST },
                     Screen::Inbox,
-                ))
-                .child(sep())
-                .child(part(
+                ));
+            if !more {
+                line = line.child(sep()).child(part(
                     "nc-idle",
                     format!("{} IDLE", c.idle),
                     MIST,
                     Screen::WarRoom,
                 ));
+            }
+        }
+        if let Some(e) = crate::fleet::entry_short("nc-computers", self.model.read(cx), |text| {
+            div()
+                .text_color(rgb(MIST))
+                .hover(|s| s.text_color(rgb(YELLOW)))
+                .child(text.to_uppercase())
+        }) {
+            line = line.child(sep()).child(e);
         }
         div()
             .flex_none()

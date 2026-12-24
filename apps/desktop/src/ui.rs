@@ -303,6 +303,34 @@ pub fn side_shadow(x: f32) -> Vec<BoxShadow> {
     }]
 }
 
+/// The contrast of two colors, 1 to 21 (WCAG).
+fn contrast(a: u32, b: u32) -> f32 {
+    let light = |c: u32| {
+        let part = |shift: u32| {
+            let v = ((c >> shift) & 0xFF) as f32 / 255.;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * part(16) + 0.7152 * part(8) + 0.0722 * part(0)
+    };
+    let (a, b) = (light(a), light(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// The text color on a primary button: the card color of the look, or white when that is
+/// hard to read (a dark card on a dark primary).
+pub fn on_primary() -> u32 {
+    let (card, primary) = (tk().card, tk().primary);
+    if contrast(card, primary) >= 4.5 || contrast(card, primary) >= contrast(0xFFFFFF, primary) {
+        card
+    } else {
+        0xFFFFFF
+    }
+}
+
 /// A pill button (`.btn`): graphite when primary, soft grey otherwise.
 pub fn button(
     id: impl Into<ElementId>,

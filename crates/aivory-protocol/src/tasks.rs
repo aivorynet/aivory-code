@@ -178,6 +178,10 @@ pub struct Task {
     pub cost: f64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sessions: Vec<TaskSession>,
+    /// Where the session of the task runs: `auto` (the best free computer), or a node id. Missing:
+    /// this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
     pub gates: Vec<Gate>,
     /// Always five, in playbook order.
     pub steps: Vec<Step>,

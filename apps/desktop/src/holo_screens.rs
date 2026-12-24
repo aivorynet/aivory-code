@@ -26,8 +26,8 @@ pub enum HoloEvent {
     /// Open the pairing card of the full settings screen.
     PairPhone,
     OpenSession(String),
-    /// The full Settings screen.
-    AllSettings,
+    /// The full version of the screen on view.
+    Full,
 }
 
 /// The last prose rows of a transcript as `You: text` lines.
@@ -530,6 +530,11 @@ impl Render for HoloInbox {
                 }))
                 .into_any_element(),
         );
+        right_tabs.push(
+            link("ri-full", "Full inbox ›", PK)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(HoloEvent::Full)))
+                .into_any_element(),
+        );
         island(
             art,
             Island {
@@ -784,7 +789,7 @@ impl Render for HoloTasks {
             .iter()
             .flat_map(|t| self.of(*t))
             .collect();
-            let spent: f64 = all.iter().map(|t| t.cost).sum();
+            let spent: f64 = all.iter().map(|t| t.cost).sum::<f64>() + 0.0;
             let asking = all.iter().filter(|t| t.waiting_for.is_some()).count();
             left = left.child(
                 div().mt(px(14.)).child(
@@ -937,6 +942,11 @@ impl Render for HoloTasks {
                 }))
                 .into_any_element(),
         );
+        right_tabs.push(
+            link("rt-full", "Full tasks ›", PK)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(HoloEvent::Full)))
+                .into_any_element(),
+        );
         island(
             art,
             Island {
@@ -989,7 +999,7 @@ impl Render for HoloRepos {
                     left_color: PK,
                     left_tabs: Vec::new(),
                     left: big("No data yet").into_any_element(),
-                    right_title: "Codebase".into(),
+                    right_title: "Repo".into(),
                     right_tabs: Vec::new(),
                     right: div().into_any_element(),
                 },
@@ -1014,11 +1024,7 @@ impl Render for HoloRepos {
             .or(war.codebases.first());
         let cur = found.cloned();
         let stats = vec![
-            (
-                "Codebases".to_string(),
-                war.codebases.len().to_string(),
-                TXT,
-            ),
+            ("Repos".to_string(), war.codebases.len().to_string(), TXT),
             (
                 "Live sessions".to_string(),
                 war.counts().live.to_string(),
@@ -1042,7 +1048,7 @@ impl Render for HoloRepos {
         let mut left = div()
             .flex()
             .flex_col()
-            .child(sec("Codebases · click to show").mb(px(12.)));
+            .child(sec("Repos · click to show").mb(px(12.)));
         // The height of a panel body at this window height; a row is 60 px. Whole rows only,
         // then a "+N more" line (rule 14).
         let body = f32::from(window.viewport_size().height) - 278.;
@@ -1205,7 +1211,7 @@ impl Render for HoloRepos {
                 );
             }
         }
-        let right_tabs = vec![
+        let mut right_tabs = vec![
             link("rr-open", "Open session ›", PK)
                 .ml_auto()
                 .on_click(cx.listener(move |_, _, _, cx| {
@@ -1215,6 +1221,11 @@ impl Render for HoloRepos {
                 }))
                 .into_any_element(),
         ];
+        right_tabs.push(
+            link("rr-full", "Full repos ›", PK)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(HoloEvent::Full)))
+                .into_any_element(),
+        );
         island(
             art,
             Island {
@@ -1223,7 +1234,7 @@ impl Render for HoloRepos {
                 left_color: PK,
                 left_tabs: Vec::new(),
                 left: left.into_any_element(),
-                right_title: "Codebase".into(),
+                right_title: "Repo".into(),
                 right_tabs,
                 right: right.into_any_element(),
             },
@@ -1254,7 +1265,7 @@ fn look_text(look: aivory_protocol::Look) -> &'static str {
             "A wall of agents as rain and console text, with blue screens for facts and decisions. A busy agent rains faster."
         }
         Look::Neon => {
-            "A neon city: a district per codebase, a tower per session. Panels float over the city and glow only when something needs you."
+            "A neon city: a district per repo, a tower per session. Panels float over the city and glow only when something needs you."
         }
         Look::Navigator => {
             "A 3D file-system view with an IRIX toolchest. Groups open as camera walls; decisions show as notifier dialogs."
@@ -1263,10 +1274,10 @@ fn look_text(look: aivory_protocol::Look) -> &'static str {
             "See-through glass panels over slow rings and a bloom of strands. One decision at a time, cyan for work, orange for a wait."
         }
         Look::Tactical => {
-            "A phosphor radar: the bearing is the codebase, the range is the time since the last move. White brackets mark a session that awaits orders."
+            "A phosphor radar: the bearing is the repo, the range is the time since the last move. White brackets mark a session that awaits orders."
         }
         Look::Command => {
-            "A command console: a map of units per codebase and a command sidebar. Amber marks a unit that waits for you."
+            "A command console: a map of units per repo and a command sidebar. Amber marks a unit that waits for you."
         }
     }
 }
@@ -1573,7 +1584,7 @@ impl Render for HoloSettings {
         // "Other": the full settings screen (providers, devices, machines, notifications).
         left_tabs.push(
             tab("ls-tab-Other", "All settings ›", PK, false)
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(HoloEvent::AllSettings)))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(HoloEvent::Full)))
                 .into_any_element(),
         );
         left_tabs.push(
@@ -1635,7 +1646,7 @@ impl Render for HoloSettings {
                     }))
                     .child(prose(look_text(shown)))
                     .child(prose(
-                        "A look replaces the frame, the colors and the fonts of every screen. The choice is saved in the settings of the daemon.",
+                        "A look replaces the frame, the colors and the fonts of every screen. The choice is saved.",
                     ));
                 if shown != now {
                     right = right.child(div().mt(px(8.)).child(
@@ -1751,7 +1762,7 @@ impl Render for HoloSettings {
                     ))
                     .child(
                         button("ls-all", Tone::Plain, "Open all settings")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(HoloEvent::AllSettings))),
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(HoloEvent::Full))),
                     );
             }
         }

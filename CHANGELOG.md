@@ -1,5 +1,70 @@
 # Changelog
 
+## 2026.3.0
+
+**Several computers**
+
+- Run on: a new session or a task can run on another of your computers. Choose it by its name, or
+  Automatic. The session shows in your war room, and the task board follows it.
+- Run a command there: `aivoryd run -- cargo test`, or the list Commands in the app (Ctrl K). The repo
+  goes along as it is now, without a commit and without SSH. The log, the exit code and the result
+  files that you name come back.
+- Add a computer in Settings > Computers with a link that works once. You decide what it may start
+  here: nothing, agent sessions, or commands too. The first command asks in the Inbox.
+- Agents have the tool `run_on` for the same work.
+- The Inbox answers questions of sessions on other computers, and a paired phone opens these sessions.
+- Computers find each other over a cable between them, also without a router.
+- An invite link and a phone code stop after 5 wrong tries.
+- Guide: [docs/computers.md](docs/computers.md)
+
+**Easier to understand**
+
+- The first start says what to do. An empty task board and an empty list of computers explain
+  themselves.
+- Settings has Computers and Phones in place of Devices and pairing.
+- The app says "computer" and "background service" in place of machine, daemon and aivoryd.
+- New session says what is missing: the text, or the folder.
+- Fixed: sessions of other computers used up the session limit of this one.
+- Messages name what failed in plain words, in place of the name of the internal call.
+- Fixed: a day without costs showed $-0.00.
+- Fixed: the background service could end when several copies of the app started at the same time,
+  and the app did not try again.
+
+**Always there**
+
+- The app runs in the tray. The close button keeps it there; Settings > Start and tray changes this.
+  The icon shows if an agent works, waits for you, or stopped on an error, and the menu lists the
+  sessions that wait. Quit ends the app; the background
+  service and the agents go on.
+- Start with the system now starts the app too, in the tray. The app asks once. In the Microsoft
+  Store build the switch uses the Windows startup list.
+- A second start of the app shows the window of the first one.
+- Desktop notifications for a decision, an error, a review and a conflict, with the switches and the
+  quiet hours of Settings > Notifications. Allow or deny a simple permission in the notification.
+- Alt+Shift+A opens the session that waits longest, from any program. You can change the key.
+- While you were away: after 4 hours a card shows what finished, what waits, and what stopped.
+- A restart stopped your agents? One click resumes them.
+
+**Everything in every look**
+
+- Ctrl K (or L) opens all sessions in every look: search, filters, and the keys Focus, Pause, Park,
+  Stop and Resume. Each "+N more" line, the counts in Bridge and Holo, and Sessions in Navigator
+  open it too.
+- Every session screen has Pause, Park, Stop and Resume.
+- Bridge, Holo, Neon and Operator open the full Inbox, Tasks and Repos, as Tactical and Command do.
+- Lists scroll to the end, all answers show, and a cut diff says so and shows the rest.
+- All looks say when the background service does not answer.
+
+**Agents**
+
+- Continue after a usage limit: a session that stopped at a limit shows the reset time and can
+  go on by itself. Off by default (Settings > Autopilot).
+- Keep the computer awake while an agent works. Off by default.
+- Fixed: Resume did nothing for real sessions.
+- Fixed: a session from a terminal that you continue in the app now has the keys Pause, Park and Stop.
+- Fixed: a picture in the answer to a question was lost.
+- Fixed: a computer that you remove from the paired computers loses its access at once.
+
 ## 2026.2.3
 
 - Turn snapshots no longer fill `.git` with large data. A snapshot skips untracked files over 10 MB,

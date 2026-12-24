@@ -19,7 +19,7 @@
       "detail": "aivoryd 0.9.2 · Windows 11",
       "id": "desktop",
       "kind": "local",
-      "name": "desktop · this machine",
+      "name": "desktop · this computer",
       "running": true,
       "sessions": 14
     },
@@ -163,7 +163,15 @@
   ],
   "settings": {
     "acp": [],
+    "app": {
+      "closeToTray": true,
+      "jumpKey": "alt+shift+a",
+      "keepAwake": false,
+      "startAsked": false,
+      "trayHinted": false
+    },
     "autopilot": {
+      "continueAfterLimit": false,
       "maxPerCodebase": 4,
       "maxRunning": 14,
       "on": true,
@@ -182,6 +190,11 @@
       "perRow": null,
       "theme": "light",
       "uiScale": 115
+    },
+    "jobs": {
+      "max": 1,
+      "minFreeGb": 4,
+      "on": true
     },
     "ledger": {
       "snapshots": true

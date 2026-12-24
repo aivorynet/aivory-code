@@ -727,7 +727,7 @@ impl LensScreen {
 
     fn radar_tab(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let Some(coord) = self.coord.clone() else {
-            return muted("Loads the claims from aivoryd…");
+            return muted("Loading the claims…");
         };
         let now = self.now(cx);
         let own = claims_on(&coord.claims, &self.path);

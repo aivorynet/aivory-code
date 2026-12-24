@@ -30,8 +30,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use aivory_link::push::{self as sealed, Envelope, PushPlain};
 use aivory_protocol::rpc::{Delta, DeltaNote, Subscription, code};
 use aivory_protocol::{
-    AskKind, Channels, InboxItem, InboxKind, InboxList, Pane, PushPlatform, SessionState,
-    SettingsView,
+    AskKind, Channels, InboxItem, InboxKind, InboxList, Notify, Pane, PushPlatform, QuietHours,
+    SessionState, SettingsView,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -256,8 +256,9 @@ fn call(source: &dyn Source, method: &str, params: Value) -> Result<Value, Strin
 
 // ---- events and policy -------------------------------------------------------------------
 
+/// What a session wants from the user. The phone push and the desktop notifications share it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Kind {
+pub enum Kind {
     Approval,
     Plan,
     Question,
@@ -268,7 +269,7 @@ enum Kind {
 
 impl Kind {
     /// The `kind` of the sealed payload.
-    fn wire(self) -> &'static str {
+    pub fn wire(self) -> &'static str {
         match self {
             Self::Approval => "approval",
             Self::Plan => "plan",
@@ -279,7 +280,7 @@ impl Kind {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Approval => "Needs permission",
             Self::Plan => "Plan to approve",
@@ -291,8 +292,7 @@ impl Kind {
     }
 
     /// The column `notify.<event>` of Settings that this kind belongs to.
-    fn channels(self, view: &SettingsView) -> Channels {
-        let n = &view.settings.notify;
+    pub fn channels(self, n: &Notify) -> Channels {
         match self {
             Self::Approval | Self::Plan | Self::Question => n.needs_answer,
             Self::Error => n.error,
@@ -314,10 +314,11 @@ impl From<AskKind> for Kind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Event {
-    session: String,
-    kind: Kind,
-    text: String,
+pub struct Event {
+    pub session: String,
+    pub kind: Kind,
+    /// The label of the kind and the title of the session.
+    pub text: String,
 }
 
 impl Event {
@@ -356,22 +357,23 @@ fn in_quiet_hours(from: &str, to: &str, minute: u32) -> bool {
     }
 }
 
-/// The setting `notify.<event>.phone` and the quiet hours. There is no production flag yet, so
-/// every error passes the quiet hours (the design lets production errors pass).
+/// The setting `notify.<event>.phone` and the quiet hours.
 fn allowed(view: &SettingsView, kind: Kind, minute: u32) -> bool {
-    if !kind.channels(view).phone {
-        return false;
-    }
-    let q = &view.settings.quiet_hours;
-    kind == Kind::Error || !(q.on && in_quiet_hours(&q.from, &q.to, minute))
+    kind.channels(&view.settings.notify).phone && !quiet(&view.settings.quiet_hours, kind, minute)
+}
+
+/// The quiet hours hold this kind back at `minute` (local time, since midnight). There is no
+/// production flag yet, so every error passes (the design lets production errors pass).
+pub fn quiet(q: &QuietHours, kind: Kind, minute: u32) -> bool {
+    kind != Kind::Error && q.on && in_quiet_hours(&q.from, &q.to, minute)
 }
 
 /// At most one event per session and kind in [`DEDUPE`].
 #[derive(Debug, Default)]
-struct Dedupe(HashMap<(String, Kind), Instant>);
+pub struct Dedupe(HashMap<(String, Kind), Instant>);
 
 impl Dedupe {
-    fn allow(&mut self, session: &str, kind: Kind, now: Instant) -> bool {
+    pub fn allow(&mut self, session: &str, kind: Kind, now: Instant) -> bool {
         self.0.retain(|_, at| now.duration_since(*at) < DEDUPE);
         let key = (session.to_string(), kind);
         if self.0.contains_key(&key) {
@@ -382,9 +384,9 @@ impl Dedupe {
     }
 }
 
-/// What the worker knows of the war room, to find the transitions.
+/// What a watcher knows of the war room, to find the transitions.
 #[derive(Debug, Default)]
-struct Tracker {
+pub struct Tracker {
     /// Session id -> (state, id of the open ask).
     sessions: HashMap<String, (SessionState, Option<String>)>,
     /// Open inbox items that the worker has seen.
@@ -394,7 +396,7 @@ struct Tracker {
 
 impl Tracker {
     /// A pane arrived. Returns an event when it enters needs-you or error, or gets a new ask.
-    fn session(&mut self, pane: &Pane) -> Option<Event> {
+    pub fn session(&mut self, pane: &Pane) -> Option<Event> {
         let ask = pane.ask.as_ref();
         let now = (pane.state, ask.map(|a| a.id.clone()));
         let before = self.sessions.insert(pane.id.clone(), now.clone());
@@ -410,7 +412,7 @@ impl Tracker {
     }
 
     /// The open items arrived. Returns an event for each review or conflict item that is new.
-    fn inbox(&mut self, items: &[InboxItem]) -> Vec<Event> {
+    pub fn inbox(&mut self, items: &[InboxItem]) -> Vec<Event> {
         let events = items
             .iter()
             .filter(|i| !self.items.contains(&i.id))
@@ -449,7 +451,8 @@ impl Default for Options {
     }
 }
 
-fn local_minute() -> u32 {
+/// The local time as minutes since midnight.
+pub fn local_minute() -> u32 {
     use chrono::Timelike;
     let now = chrono::Local::now();
     now.hour() * 60 + now.minute()

@@ -23,6 +23,7 @@ use super::common::{Align, Painter, asks, key_label, last_tool};
 use super::hud::{Contact, Hit, PaintFn, Rect, contacts};
 use crate::actions::Action;
 use crate::console::display::{DKind, last};
+use crate::fleet::Place as _;
 use crate::tactical_kit::{self as tac, Btn, c, dots, label, tbox};
 use crate::ui;
 use crate::warroom::WarRoomScreen;
@@ -386,7 +387,8 @@ fn radar(scope: Scope) -> PaintFn {
                 false,
                 tac::LABEL,
                 1.,
-                (center[0], center[1] + 40. * k),
+                // Below the card of the first start.
+                (center[0], center[1] + 180. * k),
                 Align::Center,
             );
         }
@@ -695,7 +697,7 @@ impl WarRoomScreen {
                             .text_color(c(tac::LABEL, 1.))
                             .child(format!(
                                 "{} · {} · {}",
-                                pane.codebase.to_uppercase(),
+                                pane.place().to_uppercase(),
                                 pane.provider.to_uppercase(),
                                 pane.model.to_uppercase()
                             )),
@@ -900,10 +902,9 @@ impl WarRoomScreen {
         }
         if hidden > 0 {
             panel = panel.child(
-                div()
+                crate::roster::more("tac-more", label(format!("+{hidden} MORE · SHOW ALL")))
                     .px(px(20.))
-                    .pt(px(4.))
-                    .child(label(format!("+{hidden} MORE ON THE SCOPE"))),
+                    .pt(px(4.)),
             );
         }
         panel
@@ -912,7 +913,7 @@ impl WarRoomScreen {
     /// BUDGET: the usage windows as thin bars, and the spend of the live sessions.
     fn tactical_budget(war: &WarRoom) -> Div {
         let live: Vec<&Pane> = war.sessions.iter().filter(|s| s.state.is_live()).collect();
-        let spend: f64 = live.iter().map(|s| s.cost).sum();
+        let spend: f64 = live.iter().map(|s| s.cost).sum::<f64>() + 0.0;
         let tokens: u64 = live.iter().map(|s| s.tokens).sum();
         let mut panel = tbox("SEC-03 / BUDGET")
             .flex_none()

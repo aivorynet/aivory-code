@@ -161,6 +161,17 @@ impl Shell {
                                 }
                             })),
                     )
+                    .children(crate::fleet::entry(
+                        "tac-computers",
+                        self.model.read(cx),
+                        |text| {
+                            div()
+                                .text_size(ui::ts(tac::S_LABEL))
+                                .text_color(c(tac::LABEL, 1.))
+                                .hover(|s| s.text_color(c(tac::INK, 1.)))
+                                .child(text.to_uppercase())
+                        },
+                    ))
                     .child(
                         div()
                             .text_size(ui::ts(tac::S_LABEL))

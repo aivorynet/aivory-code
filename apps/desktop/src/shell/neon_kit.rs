@@ -5,8 +5,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Bounds, BoxShadow, Div, FontWeight, Pixels, SharedString, Stateful, Window, canvas,
-    div, fill, point, px, rgb, rgba, size,
+    AnyElement, Bounds, BoxShadow, Div, FontWeight, Pixels, SharedString, Stateful, canvas, div,
+    fill, point, px, rgb, rgba, size,
 };
 
 use crate::theme::tk;
@@ -264,34 +264,6 @@ pub(super) fn row(
     on: bool,
 ) -> Stateful<Div> {
     row_with(id, code_text, color, texts, on, (54., 1))
-}
-
-/// How many rows of height `row_h` fit in a list panel of this window. `reserved` is the room
-/// of the screen that the list does not get: the header, the title, the menu, the panel head.
-pub(super) fn fit_rows(window: &Window, reserved: f32, row_h: f32) -> usize {
-    let h = f32::from(window.viewport_size().height);
-    (((h - reserved) / row_h).floor() as usize).max(3)
-}
-
-/// Show whole rows only: when `rows` do not fit, the last place is a "+N more" row.
-pub(super) fn cap_rows(mut rows: Vec<AnyElement>, fit: usize, row_h: f32) -> Vec<AnyElement> {
-    if rows.len() > fit {
-        let more = rows.len() - (fit - 1);
-        rows.truncate(fit - 1);
-        rows.push(
-            div()
-                .flex_none()
-                .h(px(row_h))
-                .px(px(24.))
-                .flex()
-                .items_center()
-                .text_size(ui::ts(T_LABEL))
-                .text_color(rgb(MIST))
-                .child(format!("+{more} more"))
-                .into_any_element(),
-        );
-    }
-    rows
 }
 
 /// The shared row: `(height, title lines)`.

@@ -357,7 +357,7 @@ impl Render for BridgeLens {
                     left_title: "Map",
                     left_color: PK,
                     left_tabs: Vec::new(),
-                    left: big("No codebase yet").into_any_element(),
+                    left: big("No repo yet").into_any_element(),
                     right_title: "Deep dive".into(),
                     right_tabs: Vec::new(),
                     right: div().into_any_element(),
@@ -395,7 +395,7 @@ impl Render for BridgeLens {
             .as_ref()
             .and_then(|d| d.parts.iter().filter_map(|p| p.last_change).max());
         let stats = vec![
-            ("Codebase".to_string(), codebase.clone(), TXT),
+            ("Repo".to_string(), codebase.clone(), TXT),
             ("Files".to_string(), nodes.len().to_string(), TXT),
             (
                 "Hot files".to_string(),
@@ -421,7 +421,7 @@ impl Render for BridgeLens {
                 .into_any_element()
         };
         let left_tabs: Vec<AnyElement> = vec![
-            tab("ll-codebase", "Codebase", OR, picker_open)
+            tab("ll-codebase", "Repo", OR, picker_open)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.picker = !this.picker;
                     cx.notify();
@@ -459,8 +459,8 @@ impl Render for BridgeLens {
         let mut left = scroll_box("ll-left").pr(px(8.));
         let left_title;
         if picker_open {
-            left_title = "Codebase";
-            left = left.child(sec("Pick a codebase").mb(px(12.)));
+            left_title = "Repo";
+            left = left.child(sec("Pick a repo").mb(px(12.)));
             for (k, c) in war.iter().flat_map(|w| w.codebases.iter()).enumerate() {
                 let id = c.id.clone();
                 left = left.child(
@@ -535,7 +535,7 @@ impl Render for BridgeLens {
                             );
                         }
                         if parts.is_empty() {
-                            left = left.child(th("No parts in this codebase"));
+                            left = left.child(th("No parts in this repo"));
                         }
                     }
                     Some(name) => {

@@ -1084,6 +1084,7 @@ mod tests {
         Contact {
             id: id.into(),
             title: id.into(),
+            place: book.into(),
             codebase: book.into(),
             state: SessionState::Working,
             tokens: 10,

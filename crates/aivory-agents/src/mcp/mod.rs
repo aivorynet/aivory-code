@@ -384,6 +384,7 @@ fn post(inner: &Inner, stream: &mut TcpStream, body: &[u8]) {
             if let Some(provider) = inner.code_tools() {
                 list.extend(tools::definitions());
                 list.extend(provider.extra_tools());
+                list.extend(provider.guarded_tools());
             }
             rpc_result(id, json!({ "tools": list }))
         }
@@ -397,7 +398,11 @@ fn post(inner: &Inner, stream: &mut TcpStream, body: &[u8]) {
                 return;
             }
             match inner.code_tools() {
-                Some(provider) if tools::is_code_tool(name) || tools::serves(&*provider, name) => {
+                Some(provider)
+                    if tools::is_code_tool(name)
+                        || tools::serves(&*provider, name)
+                        || tools::guards(&*provider, name) =>
+                {
                     code_call(inner, &provider, id, name, params)
                 }
                 _ => rpc_error(id, -32602, "unknown tool"),
@@ -482,6 +487,9 @@ fn decide(inner: &Inner, stream: &mut TcpStream, tool: &str, input: &Value) -> O
     if let Some(provider) = inner.code_tools()
         && (tools::is_prefixed_code_tool(tool) || tools::is_prefixed_extra_tool(&*provider, tool))
     {
+        return Some(allow_payload(input, None));
+    }
+    if tools::is_job_look(tool, input) {
         return Some(allow_payload(input, None));
     }
     match permission::classify(tool, input) {

@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
@@ -41,6 +41,7 @@ use serde_json::{Value, json};
 use crate::actions;
 use crate::coord::{self as coordm, Effect, Hub};
 use crate::ledger::{BaselineJob, Job, LedgerWorker, TurnJob};
+use crate::limits;
 use crate::outbox::Outbox;
 
 type Reply = Result<Option<Value>, RpcError>;
@@ -92,6 +93,36 @@ pub struct LiveOptions {
 /// A parsed transcript: its modified time, its length, and the lines.
 type LineCache = (SystemTime, u64, Arc<Vec<Line>>);
 
+/// Starts sessions on the other computers of the user (the mesh, ADR 0026).
+pub trait Elsewhere: Send + Sync {
+    /// Start `p` on `node` (`auto` or a node id). `None`: this computer is the right one.
+    fn start(&self, node: &str, p: &NewSessionParams) -> Result<Option<Created>, String>;
+    /// Answer the question of a session that runs on another computer.
+    fn answer(&self, p: &AnswerParams) -> Result<(), String>;
+    /// A computer for `node` has the project, the agent, and a free slot now.
+    fn free(&self, node: &str, codebase: &str, provider: &str) -> bool;
+}
+
+/// The hook of [`LiveBackend::set_elsewhere`].
+#[derive(Default)]
+struct ElsewhereSlot(std::sync::OnceLock<Arc<dyn Elsewhere>>);
+
+impl std::fmt::Debug for ElsewhereSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Elsewhere")
+    }
+}
+
+/// The time between two starts of queued tasks on other computers, in ms: the count of their
+/// free slots arrives with the next ping.
+const AWAY_EVERY: i64 = 15_000;
+
+/// A choice of a computer that is not this one.
+fn away(node: Option<&str>) -> Option<&str> {
+    node.map(str::trim)
+        .filter(|n| !n.is_empty() && *n != "local")
+}
+
 #[derive(Debug)]
 pub struct LiveBackend {
     /// The backend itself, for the event pump threads of the runs.
@@ -109,6 +140,12 @@ pub struct LiveBackend {
     hub: Option<Arc<Hub>>,
     /// The time of the last renewal of the claims.
     last_coord: AtomicI64,
+    /// True from [`LiveBackend::take_over`].
+    owner: AtomicBool,
+    /// The other computers. Empty without the mesh.
+    elsewhere: ElsewhereSlot,
+    /// The last start of a queued task on another computer.
+    last_away: AtomicI64,
 }
 
 #[derive(Debug)]
@@ -145,8 +182,16 @@ struct State {
     boot: u64,
     /// The open conflict items of the radar (pairs of 0.7 and up).
     conflicts: Vec<aivory_protocol::InboxItem>,
+    /// Paired machines that ask for the right to run commands here.
+    peer_asks: Vec<aivory_protocol::InboxItem>,
     /// The last detection of each ACP agent that a client added.
     acp_seen: HashMap<String, (bool, Option<String>)>,
+    /// Native session id -> the usage limit that stopped it (saved in the store).
+    limits: HashMap<String, limits::Plan>,
+    /// The sessions in the middle of a turn, as the store has them.
+    working: std::collections::BTreeSet<String>,
+    /// The sessions that worked when the last daemon ended (saved until the user saw them).
+    interrupted: Vec<String>,
 }
 
 /// A live run and its pane.
@@ -259,7 +304,11 @@ impl LiveBackend {
                 next_run: 1,
                 boot: now_ms().unsigned_abs() / 1000,
                 conflicts: Vec::new(),
+                peer_asks: Vec::new(),
                 acp_seen: HashMap::new(),
+                limits: HashMap::new(),
+                working: Default::default(),
+                interrupted: Vec::new(),
             }),
             lines: Mutex::new(HashMap::new()),
             pairings: options.pairings.clone(),
@@ -267,6 +316,9 @@ impl LiveBackend {
             data_dir,
             hub: options.store.as_deref().map(coordm::hub_for),
             last_coord: AtomicI64::new(now),
+            owner: AtomicBool::new(false),
+            elsewhere: ElsewhereSlot::default(),
+            last_away: AtomicI64::new(0),
         });
         if let Some(hub) = &backend.hub {
             let me = Arc::downgrade(&backend);
@@ -302,6 +354,7 @@ impl LiveBackend {
                 loop {
                     scan.tick(&scanner);
                     scanner.autopilot_tick();
+                    scanner.limits_tick();
                     scanner.schedule_tick();
                     scanner.coord_tick();
                     thread::sleep(SCAN_EVERY);
@@ -311,8 +364,33 @@ impl LiveBackend {
         backend
     }
 
+    /// This daemon has the endpoint, so it is the one daemon of the user. From now on it keeps
+    /// the notes about limits and interrupted sessions. A second daemon that finds the endpoint
+    /// in use ends without a change to them.
+    pub fn take_over(&self) {
+        let mut st = self.lock();
+        st.limits = saved(st.store.as_ref(), limits::LIMITS_KEY).unwrap_or_default();
+        // Both lists: the restart before this one may still wait for the user.
+        let mut list: Vec<String> =
+            saved(st.store.as_ref(), limits::INTERRUPTED_KEY).unwrap_or_default();
+        for id in saved::<Vec<String>>(st.store.as_ref(), limits::WORKING_KEY).unwrap_or_default() {
+            if !list.contains(&id) {
+                list.push(id);
+            }
+        }
+        st.save_state(limits::INTERRUPTED_KEY, &list);
+        st.save_state(limits::WORKING_KEY, &Vec::<String>::new());
+        st.interrupted = list;
+        self.owner.store(true, Ordering::Release);
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Let the tasks run on the other computers of the user.
+    pub fn set_elsewhere(&self, hook: Arc<dyn Elsewhere>) {
+        let _ = self.elsewhere.0.set(hook);
     }
 
     /// The sessions of one mesh peer (ADR 0026) join the war room: each id becomes
@@ -328,6 +406,10 @@ impl LiveBackend {
             .map(|mut p| {
                 p.id = format!("{prefix}{}", p.id);
                 p.machine = Some(name.to_string());
+                // Two computers can give the same id to two questions.
+                if let Some(ask) = &mut p.ask {
+                    ask.id = format!("{prefix}{}", ask.id);
+                }
                 p
             })
             .collect();
@@ -400,11 +482,22 @@ impl LiveBackend {
                 self.with_run(&p, |e| e.run.interrupt().map_err(not_running))
             }),
             "session/stop" => {
-                call::<method::SessionStop>(params, |p| self.end_run(&p, SessionState::Done))
+                call::<method::SessionStop>(params, |p| self.end_by_user(&p, SessionState::Done))
             }
             "session/park" => {
-                call::<method::SessionPark>(params, |p| self.end_run(&p, SessionState::Parked))
+                call::<method::SessionPark>(params, |p| self.end_by_user(&p, SessionState::Parked))
             }
+            "session/resume" => call::<method::SessionResume>(params, |p| self.resume_quiet(&p)),
+            "session/continueAtReset" => {
+                call::<method::SessionContinueAtReset>(params, |p| self.lock().plan_continue(&p))
+            }
+            "session/interrupted" => {
+                call::<method::SessionInterrupted>(params, |_| Ok(self.lock().interrupted_now()))
+            }
+            "session/interruptedClear" => call::<method::SessionInterruptedClear>(params, |_| {
+                self.lock().set_interrupted(Vec::new());
+                Ok(Ack::OK)
+            }),
             "autopilot/get" => {
                 call::<method::AutopilotGet>(params, |_| Ok(self.lock().view.autopilot.clone()))
             }
@@ -586,7 +679,7 @@ impl LiveBackend {
         if let Some(cb) = in_view {
             return Ok(cb);
         }
-        let cb = actions::codebase_of(&root, id, "this machine");
+        let cb = actions::codebase_of(&root, id, "this computer");
         st.publish(vec![Delta::Codebase {
             codebase: cb.clone(),
         }]);
@@ -737,6 +830,18 @@ impl LiveBackend {
         ))
     }
 
+    /// The limits of this machine for jobs of its peers.
+    pub fn job_prefs(&self) -> aivory_protocol::work::JobPrefs {
+        self.lock().settings.jobs.clone()
+    }
+
+    /// The open questions of paired machines, for the inbox.
+    pub fn set_peer_asks(&self, asks: Vec<aivory_protocol::InboxItem>) {
+        let mut st = self.lock();
+        st.peer_asks = asks;
+        st.recount_inbox();
+    }
+
     /// Answer an inbox item: the ask of its session, through the run.
     fn inbox_answer(
         &self,
@@ -752,12 +857,20 @@ impl LiveBackend {
         if item.kind == aivory_protocol::InboxKind::Conflict {
             return self.conflict_answer(item, p);
         }
-        self.answer(&AnswerParams {
+        let answer = AnswerParams {
             id: item.session.clone(),
             ask: p.id.clone(),
             option: p.option.clone(),
             text: p.text.clone(),
-        })?;
+        };
+        match self.elsewhere.0.get() {
+            Some(hook) if crate::mesh_host::split_remote(&answer.id).is_some() => hook
+                .answer(&answer)
+                .map_err(|e| RpcError::new(code::SERVER_ERROR, e))?,
+            _ => {
+                self.answer(&answer)?;
+            }
+        }
         item.result = p.option.clone().or_else(|| p.text.clone());
         let mut st = self.lock();
         st.done.insert(0, item.clone());
@@ -1098,6 +1211,9 @@ impl LiveBackend {
             started: None,
             cost: 0.0,
             sessions: Vec::new(),
+            node: away(p.node.as_deref())
+                .filter(|_| !peer_calls())
+                .map(str::to_string),
             gates: Vec::new(),
             steps: live_steps(p.playbook, TaskColumn::Planned, 0, false),
         };
@@ -1138,7 +1254,8 @@ impl LiveBackend {
 
     /// Start the first session of a planned task (Start now, or the autopilot). `composer`
     /// wins over `provider`; `mode` wins over both. The rest comes from the provider defaults
-    /// of Settings. A task that is not planned: `INVALID_STATE` (no second session).
+    /// of Settings. It runs on the computer of the task. A task that is not planned:
+    /// `INVALID_STATE` (no second session).
     fn start_task(
         &self,
         id: &str,
@@ -1164,7 +1281,7 @@ impl LiveBackend {
             (task, composer)
         };
         let provider = composer.provider.clone();
-        let created = self.new_session(NewSessionParams {
+        let params = NewSessionParams {
             codebase: task.codebase.clone(),
             part: Some(task.part.clone()),
             title: Some(task.title.clone()),
@@ -1173,12 +1290,30 @@ impl LiveBackend {
             task: Some(task.id.clone()),
             attachments: Vec::new(),
             node: None,
-        })?;
+        };
+        let there = match (away(task.node.as_deref()), self.elsewhere.0.get()) {
+            (Some(node), Some(hook)) => hook
+                .start(node, &params)
+                .map_err(|e| RpcError::new(code::SERVER_ERROR, e))?,
+            (Some(node), None) if node != "auto" => {
+                return Err(RpcError::new(
+                    code::NOT_AVAILABLE,
+                    "this computer has no link to other computers",
+                ));
+            }
+            _ => None,
+        };
+        let created = match there {
+            Some(created) => created,
+            None => self.new_session(params)?,
+        };
         let mut st = self.lock();
         let native = st.runs.get(&created.id).and_then(|e| e.session_id.clone());
         if let Some(t) = st.tasks.iter_mut().find(|t| t.id == id) {
             t.column = aivory_protocol::TaskColumn::Working;
             t.started = Some(now_ms());
+            // `@<node8>/<id>`: the computer that runs it.
+            t.node = crate::mesh_host::split_remote(&created.id).map(|(n, _)| n.to_string());
             t.agents = vec![provider];
             t.sessions = vec![aivory_protocol::TaskSession {
                 session: created.id,
@@ -1200,7 +1335,14 @@ impl LiveBackend {
     ) -> Result<aivory_protocol::Task, RpcError> {
         use aivory_protocol::TaskColumn;
         let start = {
-            let st = self.lock();
+            let mut st = self.lock();
+            if let Some(node) = &p.node
+                && !peer_calls()
+                && let Some(t) = st.tasks.iter_mut().find(|t| t.id == p.id)
+                && t.column == TaskColumn::Planned
+            {
+                t.node = away(Some(node)).map(str::to_string);
+            }
             let t = st
                 .tasks
                 .iter()
@@ -1416,6 +1558,7 @@ impl LiveBackend {
             mode: None,
             priority: None,
             composer: t.composer.clone(),
+            node: None,
         });
         {
             let mut st = self.lock();
@@ -1470,7 +1613,7 @@ impl LiveBackend {
     /// start queued tasks. Runs on every scan.
     fn autopilot_tick(&self) {
         use aivory_protocol::TaskColumn;
-        let actions = {
+        let (actions, waits) = {
             let mut st = self.lock();
             let panes = st.view.sessions.clone();
             let mut changed = Vec::new();
@@ -1478,7 +1621,8 @@ impl LiveBackend {
                 let Some(main) = t.sessions.first_mut() else {
                     continue;
                 };
-                // A run pane ends with its process; the scanner then shows the native id.
+                // A run pane ends with its process; the scanner then shows the native id, also the
+                // scanner of another computer.
                 let Some(pane) = panes.iter().find(|p| {
                     p.id == main.session || main.native.as_deref() == Some(p.id.as_str())
                 }) else {
@@ -1486,8 +1630,17 @@ impl LiveBackend {
                 };
                 let was = main.state;
                 main.state = pane.state;
-                if pane.id != main.session {
+                let mut linked = pane.id != main.session;
+                if linked {
                     main.session = pane.id.clone();
+                }
+                if let (Some(native), Some((prefix, _))) = (
+                    pane.native.as_deref().filter(|_| pane.machine.is_some()),
+                    pane.id.split_once('/'),
+                ) {
+                    let native = Some(format!("{prefix}/{native}"));
+                    linked |= main.native != native;
+                    main.native = native;
                 }
                 // Each finished turn of the main session moves the playbook one step, up to
                 // Review. Review and Merge are steps of the user.
@@ -1505,7 +1658,11 @@ impl LiveBackend {
                     _ if t.column == TaskColumn::Done => (TaskColumn::Done, None),
                     _ => (TaskColumn::Review, None),
                 };
-                if stepped || t.column != column || t.waiting_for != waiting || t.cost != pane.cost
+                if stepped
+                    || linked
+                    || t.column != column
+                    || t.waiting_for != waiting
+                    || t.cost != pane.cost
                 {
                     t.column = column;
                     t.waiting_for = waiting;
@@ -1517,18 +1674,37 @@ impl LiveBackend {
             for t in changed {
                 st.put_task(t);
             }
-            let queued: Vec<aivory_protocol::Task> = st
+            // A task for one other computer waits for a slot there, not here.
+            let (there, queued): (Vec<_>, Vec<_>) = st
                 .tasks
                 .iter()
                 .filter(|t| t.column == TaskColumn::Planned)
                 .cloned()
-                .collect();
+                .partition(|t| away(t.node.as_deref()).is_some_and(|n| n != "auto"));
             let live: Vec<Pane> = panes
                 .into_iter()
+                .filter(|p| p.machine.is_none())
                 .filter(|p| st.runs.contains_key(&p.id) || p.state.is_live())
                 .collect();
-            aivory_engine::plan(&st.view.autopilot, &live, &queued, now_ms())
+            let actions = aivory_engine::plan(&st.view.autopilot, &live, &queued, now_ms());
+            let starts = |id: &str| {
+                actions
+                    .iter()
+                    .any(|a| matches!(a, aivory_engine::Action::Start { task } if task == id))
+            };
+            let on = st.view.autopilot.on && st.view.autopilot.start_queued;
+            let waits: Vec<aivory_protocol::Task> = there
+                .into_iter()
+                .chain(
+                    queued
+                        .into_iter()
+                        .filter(|t| away(t.node.as_deref()).is_some() && !starts(&t.id)),
+                )
+                .filter(|_| on)
+                .collect();
+            (actions, waits)
         };
+        self.start_away(&waits);
         for action in actions {
             match action {
                 aivory_engine::Action::Park { session } => {
@@ -1542,6 +1718,160 @@ impl LiveBackend {
                 }
             }
         }
+    }
+
+    /// Start one queued task on another computer that has a free slot for it.
+    fn start_away(&self, waits: &[aivory_protocol::Task]) {
+        let now = now_ms();
+        if waits.is_empty() || now - self.last_away.load(Ordering::Acquire) < AWAY_EVERY {
+            return;
+        }
+        let Some(hook) = self.elsewhere.0.get() else {
+            return;
+        };
+        let found = waits.iter().find(|t| {
+            away(t.node.as_deref()).is_some_and(|node| hook.free(node, &t.codebase, "claude"))
+        });
+        if let Some(t) = found {
+            self.last_away.store(now, Ordering::Release);
+            if let Err(e) = self.start_task(&t.id, None, None, None) {
+                eprintln!(
+                    "aivoryd: cannot start task {} elsewhere: {}",
+                    t.id, e.message
+                );
+            }
+        }
+    }
+
+    /// Continue the sessions whose usage limit ended, and note the sessions that work now.
+    /// Runs on every scan.
+    fn limits_tick(&self) {
+        if !self.owner.load(Ordering::Acquire) {
+            return;
+        }
+        let due = {
+            let mut st = self.lock();
+            let now = now_ms();
+            let auto = st.continues();
+            let before = st.limits.len();
+            // The user goes on in a terminal: the plan is over.
+            let busy: Vec<String> = st
+                .view
+                .sessions
+                .iter()
+                .filter(|s| matches!(s.state, SessionState::Working | SessionState::NeedsYou))
+                .filter(|s| !st.runs.contains_key(&s.id))
+                .map(|s| s.id.clone())
+                .collect();
+            for id in &busy {
+                st.limits.remove(id);
+            }
+            let due = limits::take_due(&mut st.limits, auto, now);
+            if st.limits.len() != before {
+                st.save_limits();
+            }
+            // The runs show the plan as it is now. The scan does this for the other panes.
+            let State { runs, limits, .. } = &mut *st;
+            let mut changed = Vec::new();
+            for e in runs.values_mut() {
+                let plan = e.session_id.as_ref().and_then(|id| limits.get(id));
+                let limit = plan.map(|l| l.stop(auto));
+                if e.pane.limit != limit {
+                    e.pane.limit = limit;
+                    changed.push(Delta::Session {
+                        session: Box::new(e.pane.clone()),
+                    });
+                }
+            }
+            if !changed.is_empty() {
+                st.publish(changed);
+            }
+            // A pane of a run has the id of the run; the note needs the native id.
+            let native: HashMap<String, String> = st
+                .runs
+                .iter()
+                .filter_map(|(id, e)| Some((id.clone(), e.session_id.clone()?)))
+                .collect();
+            let working: std::collections::BTreeSet<String> =
+                limits::working(st.view.sessions.iter())
+                    .into_iter()
+                    .map(|id| native.get(&id).cloned().unwrap_or(id))
+                    .collect();
+            if working != st.working {
+                st.save_state(
+                    limits::WORKING_KEY,
+                    &working.iter().cloned().collect::<Vec<_>>(),
+                );
+                st.working = working;
+            }
+            due.into_iter()
+                .map(|(native, plan)| (Self::pane_id(&st, &native), native, plan))
+                .filter(|(id, ..)| {
+                    !st.view.session(id).is_some_and(|s| {
+                        matches!(s.state, SessionState::Working | SessionState::NeedsYou)
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        for (id, native, plan) in due {
+            if let Err(e) = self.send(&continue_params(&id)) {
+                eprintln!(
+                    "aivoryd: cannot continue {id} after its limit: {}",
+                    e.message
+                );
+                if let Some(next) = plan.retry(now_ms()) {
+                    let mut st = self.lock();
+                    st.limits.insert(native, next);
+                    st.save_limits();
+                }
+            }
+        }
+    }
+
+    /// `session/resume`: continue a session that does not work now. A session that waits for an
+    /// answer or works stays as it is.
+    fn resume_quiet(&self, p: &SessionRef) -> Result<Ack, RpcError> {
+        let id = self.ended_id(&p.id);
+        let state = {
+            let st = self.lock();
+            st.view
+                .session(&id)
+                .map(|s| s.state)
+                .ok_or_else(|| RpcError::not_found("session", &id))?
+        };
+        if matches!(state, SessionState::Working | SessionState::NeedsYou) {
+            return Err(RpcError::new(
+                code::INVALID_STATE,
+                "the session works already or waits for your answer",
+            ));
+        }
+        self.send(&continue_params(&id))
+    }
+
+    /// The id to resume. The process of a run that was parked or stopped just now needs a moment
+    /// to end; then the scan shows the session with its native id.
+    fn ended_id(&self, id: &str) -> String {
+        let native = {
+            let st = self.lock();
+            let ends = st
+                .runs
+                .get(id)
+                .is_some_and(|e| matches!(e.pane.state, SessionState::Parked | SessionState::Done));
+            if !ends {
+                return id.to_string();
+            }
+            st.native_id(id)
+        };
+        for _ in 0..100 {
+            {
+                let st = self.lock();
+                if !st.runs.contains_key(id) && st.view.session(&native).is_some() {
+                    break;
+                }
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        native
     }
 
     /// `session/dispatch`: start a session when the autopilot has a free slot, else queue a task.
@@ -1592,6 +1922,7 @@ impl LiveBackend {
                 mode: None,
                 priority: None,
                 composer: None,
+                node: p.node.clone(),
             })?;
             return Ok(Dispatched {
                 session: None,
@@ -1720,6 +2051,8 @@ impl LiveBackend {
             composer: p.composer.clone(),
             task: p.task.clone(),
             machine: None,
+            limit: None,
+            native: None,
         };
         st.runs.insert(
             id.clone(),
@@ -1759,7 +2092,9 @@ impl LiveBackend {
         if self.lock().runs.contains_key(&p.id) {
             // The mail of the session goes in front of the input at this turn boundary.
             let text = coordm::with_mail(self.mail_for(&p.id).as_deref(), &p.text);
+            self.lock().forget_limit(&p.id);
             return self.with_run(&SessionRef { id: p.id.clone() }, |e| {
+                e.pane.limit = None;
                 let input = turn_input(&e.pane, text, p);
                 e.run.send_input(&input).map_err(not_running)?;
                 if let Some(c) = &p.composer
@@ -1838,7 +2173,18 @@ impl LiveBackend {
         live.state = SessionState::Working;
         live.since = now_ms();
         live.ask = None;
+        live.limit = None;
+        // From now on aivoryd runs the process: it can answer, pause and stop.
+        live.controlled = true;
         live.composer = composer;
+        st.forget_limit(&p.id);
+        let left = st
+            .interrupted
+            .iter()
+            .filter(|x| **x != p.id)
+            .cloned()
+            .collect();
+        st.set_interrupted(left);
         st.run_sessions.insert(p.id.clone());
         st.runs.insert(
             p.id.clone(),
@@ -1928,6 +2274,18 @@ impl LiveBackend {
             session: Box::new(pane),
         }]);
         Ok(Ack::OK)
+    }
+
+    /// Stop or Park of the user: the session does not go on after a limit either.
+    fn end_by_user(&self, p: &SessionRef, to: SessionState) -> Result<Ack, RpcError> {
+        {
+            let mut st = self.lock();
+            st.forget_limit(&p.id);
+            if let Some(e) = st.runs.get_mut(&p.id) {
+                e.pane.limit = None;
+            }
+        }
+        self.end_run(p, to)
     }
 
     fn end_run(&self, p: &SessionRef, to: SessionState) -> Result<Ack, RpcError> {
@@ -2281,6 +2639,7 @@ impl LiveBackend {
                     mode: None,
                     priority: None,
                     composer: None,
+                    node: None,
                 })
                 .is_ok()
             }
@@ -2401,7 +2760,8 @@ impl State {
             .iter()
             .filter(|p| matches!(p.state, SessionState::NeedsYou | SessionState::Error))
             .count()
-            + self.conflicts.len();
+            + self.conflicts.len()
+            + self.peer_asks.len();
         let open = open as u32;
         if self.view.inbox_open != open {
             let queued = self.view.queued;
@@ -2548,6 +2908,94 @@ impl State {
         self.publish(vec![Delta::Counts { queued, inbox_open }]);
     }
 
+    /// Write a raw key of the store.
+    fn save_state<T: serde::Serialize>(&mut self, key: &str, value: &T) {
+        if let Some(store) = &mut self.store
+            && let Ok(value) = serde_json::to_value(value)
+            && let Err(e) = store.set_setting(key, &value)
+        {
+            eprintln!("aivoryd: cannot save {key}: {e}");
+        }
+    }
+
+    fn save_limits(&mut self) {
+        let limits = self.limits.clone();
+        self.save_state(limits::LIMITS_KEY, &limits);
+    }
+
+    /// The native id of a pane.
+    fn native_id(&self, id: &str) -> String {
+        self.runs
+            .get(id)
+            .and_then(|e| e.session_id.clone())
+            .unwrap_or_else(|| id.to_string())
+    }
+
+    /// The autopilot rule: continue a session after its usage limit.
+    fn continues(&self) -> bool {
+        self.view.autopilot.on && self.view.autopilot.continue_after_limit
+    }
+
+    /// The session goes on: its limit is over.
+    fn forget_limit(&mut self, id: &str) {
+        let native = self.native_id(id);
+        if self.limits.remove(&native).is_some() {
+            self.save_limits();
+        }
+    }
+
+    /// `session/continueAtReset`.
+    fn plan_continue(
+        &mut self,
+        p: &aivory_protocol::rpc::ContinueAtResetParams,
+    ) -> Result<Ack, RpcError> {
+        let native = self.native_id(&p.id);
+        let auto = self.continues();
+        let Some(plan) = self.limits.get_mut(&native) else {
+            return Err(RpcError::new(
+                code::INVALID_STATE,
+                "the session did not stop at a usage limit",
+            ));
+        };
+        plan.choice = Some(p.on);
+        let limit = plan.stop(auto);
+        self.save_limits();
+        if let Some(e) = self.runs.get_mut(&p.id) {
+            e.pane.limit = Some(limit);
+        }
+        if let Some(mut pane) = self.view.session(&p.id).cloned() {
+            pane.limit = Some(limit);
+            self.publish(vec![Delta::Session {
+                session: Box::new(pane),
+            }]);
+        }
+        Ok(Ack::OK)
+    }
+
+    fn set_interrupted(&mut self, ids: Vec<String>) {
+        if self.interrupted != ids {
+            self.interrupted = ids;
+            let ids = self.interrupted.clone();
+            self.save_state(limits::INTERRUPTED_KEY, &ids);
+        }
+    }
+
+    /// The interrupted sessions that the war room shows and that do not run now. A session in a
+    /// terminal lives on when only the daemon restarts.
+    fn interrupted_now(&self) -> aivory_protocol::rpc::Interrupted {
+        let ids = self
+            .interrupted
+            .iter()
+            .filter(|id| {
+                self.view.session(id).is_some_and(|s| {
+                    !matches!(s.state, SessionState::Working | SessionState::NeedsYou)
+                })
+            })
+            .cloned()
+            .collect();
+        aivory_protocol::rpc::Interrupted { ids }
+    }
+
     fn save_settings(&mut self) {
         if let Some(store) = &mut self.store
             && let Err(e) = store.save_settings(&self.settings)
@@ -2608,6 +3056,7 @@ impl State {
         items.extend(
             self.conflicts
                 .iter()
+                .chain(&self.peer_asks)
                 .filter(|i| filter.matches(i.kind))
                 .filter(|i| self.snoozed.get(&i.id).is_none_or(|until| *until <= now))
                 .cloned(),
@@ -2648,7 +3097,7 @@ impl State {
         let live = self.view.counts().live;
         view.daemons = vec![Daemon {
             id: "local".into(),
-            name: "this machine".into(),
+            name: "This computer".into(),
             kind: DaemonKind::Local,
             detail: format!("aivoryd {}", env!("CARGO_PKG_VERSION")),
             sessions: live,
@@ -3069,6 +3518,10 @@ impl Scanner {
         let sample = self.sampler.record(now, &panes);
 
         let mut st = backend.lock();
+        let auto = st.continues();
+        for pane in &mut panes {
+            pane.limit = st.limits.get(&pane.id).map(|l| l.stop(auto));
+        }
         // Keep the entries of sessions that a run owns now: the scan skips them.
         for id in &st.run_sessions {
             if let Some(f) = st.files.get(id).cloned() {
@@ -3116,7 +3569,7 @@ impl Scanner {
             .chain(st.runs.values().map(|e| &e.pane))
             .filter(|p| matches!(p.state, SessionState::NeedsYou | SessionState::Error))
             .count() as u32
-            + st.conflicts.len() as u32;
+            + (st.conflicts.len() + st.peer_asks.len()) as u32;
         if st.view.inbox_open != inbox_open {
             deltas.push(Delta::Counts {
                 queued: st.view.queued,
@@ -3300,6 +3753,8 @@ impl Scanner {
             },
             task: None,
             machine: None,
+            limit: None,
+            native: None,
         })
     }
 
@@ -3345,7 +3800,7 @@ impl Scanner {
                             path: shown,
                             branch: branch.unwrap_or_default().to_string(),
                             worktrees: 0,
-                            daemon: "this machine".into(),
+                            daemon: "this computer".into(),
                             languages: Vec::new(),
                             parts,
                         },
@@ -3379,6 +3834,22 @@ fn pump(me: &Weak<LiveBackend>, id: &str, events: &Receiver<RunEvent>) {
             }
             return;
         }
+        let limit = match &event {
+            RunEvent::Limit { resets_at } => st.runs.get(id).and_then(|e| {
+                // A time in the past would continue the session again and again.
+                let at = resets_at
+                    .filter(|at| *at > now)
+                    .or_else(|| limits::reset_from_usage(&st.view.usage, &e.pane.provider, now))?;
+                Some((e.session_id.clone()?, at))
+            }),
+            _ => None,
+        };
+        let limit = limit.map(|(native, resets_at)| {
+            let plan = limits::Plan::new(resets_at);
+            st.limits.insert(native, plan);
+            st.save_limits();
+            plan.stop(st.continues())
+        });
         let mut owned = None;
         let snapshots_on = st.settings.ledger.snapshots && backend.ledger.is_some();
         let mut jobs: Vec<Job> = Vec::new();
@@ -3399,6 +3870,9 @@ fn pump(me: &Weak<LiveBackend>, id: &str, events: &Receiver<RunEvent>) {
                     entry.pane.lines_total = entry.lines.len() as u32;
                 }
                 entry.session_id = Some(session_id.clone());
+                if entry.pane.id != session_id {
+                    entry.pane.native = Some(session_id.clone());
+                }
                 let root = repo_root(&entry.cwd);
                 joined = Some((session_id.clone(), root.clone()));
                 if snapshots_on && crate::ledger::is_git_checkout(&root) {
@@ -3501,6 +3975,7 @@ fn pump(me: &Weak<LiveBackend>, id: &str, events: &Receiver<RunEvent>) {
                     risky: false,
                 });
             }
+            RunEvent::Limit { .. } => entry.pane.limit = limit,
             RunEvent::Exited { .. } => unreachable!("handled above"),
         }
         let pane = entry.pane.clone();
@@ -3562,6 +4037,25 @@ pub fn saved_relay(store: Option<&Path>) -> Option<String> {
     (!relay.is_empty()).then(|| relay.to_string())
 }
 
+/// A raw key of the store. `None` when it is missing or has another shape.
+fn saved<T: serde::de::DeserializeOwned>(
+    store: Option<&aivory_engine::Store>,
+    key: &str,
+) -> Option<T> {
+    serde_json::from_value(store?.setting(key).ok()??).ok()
+}
+
+/// The message that continues a session.
+fn continue_params(id: &str) -> SendParams {
+    SendParams {
+        id: id.to_string(),
+        subagent: None,
+        text: limits::CONTINUE.into(),
+        composer: None,
+        attachments: Vec::new(),
+    }
+}
+
 /// The saved `startWithSystem` setting (off when the store has none).
 pub fn saved_start_with_system(store: Option<&Path>) -> bool {
     let Some(path) = store.filter(|p| p.is_file()) else {
@@ -3615,6 +4109,14 @@ fn cap_spans(spans: &mut Vec<aivory_protocol::Span>, turns: usize) {
     spans.retain(|s| {
         matches!(s.kind, SpanKind::Run | SpanKind::Turn | SpanKind::Agent) || in_recent_turn(&s.id)
     });
+}
+
+/// Another computer made this call, not the user of this one.
+fn peer_calls() -> bool {
+    matches!(
+        crate::remote::current_caller(),
+        crate::remote::Caller::Peer(_)
+    )
 }
 
 fn queued_count(tasks: &[aivory_protocol::Task]) -> u32 {

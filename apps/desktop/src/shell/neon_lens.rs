@@ -227,7 +227,7 @@ impl Render for NightLens {
         let Some(codebase) = self.codebase_id(cx) else {
             return screen(
                 "Lens",
-                "No codebase yet".to_string(),
+                "No repo yet".to_string(),
                 YELLOW,
                 (Vec::new(), Vec::new()),
                 div().into_any_element(),
@@ -403,7 +403,9 @@ impl Render for NightLens {
                 let mut body = scroll_box("nl-body").px(px(24.)).py(px(16.));
                 match self.deep {
                     Deep::Code => {
-                        for (i, l) in f.text.lines().take(CODE_LINES).enumerate() {
+                        let key = format!("code:{}", f.path);
+                        let shown = crate::whole::cap(&key, CODE_LINES, cx);
+                        for (i, l) in f.text.lines().take(shown).enumerate() {
                             body = body.child(
                                 div()
                                     .flex_none()
@@ -429,6 +431,10 @@ impl Render for NightLens {
                                     ),
                             );
                         }
+                        body = body.children(
+                            crate::whole::more(&key, CODE_LINES, f.text.lines().count(), cx)
+                                .map(|d| d.text_color(rgb(MIST))),
+                        );
                     }
                     Deep::Functions => {
                         let outline = flatten_outline(&f.outline);

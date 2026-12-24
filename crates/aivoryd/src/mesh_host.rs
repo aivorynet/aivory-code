@@ -181,6 +181,8 @@ impl MeshHost for DaemonHost {
         let running = war
             .sessions
             .iter()
+            // The mirrored sessions of the other computers use no slot here.
+            .filter(|s| s.machine.is_none())
             .filter(|s| {
                 matches!(
                     s.state,
@@ -208,6 +210,7 @@ impl MeshHost for DaemonHost {
                     }
                 })
                 .collect(),
+            ..NodeState::default()
         }
     }
 
@@ -265,16 +268,30 @@ fn local_call(
 
 /// Send the request to a peer when it names one. `None`: run it here.
 pub fn route(mesh: &Arc<Mesh>, method: &str, params: &Value) -> Option<Result<Value, String>> {
+    // The Inbox of this computer holds the items of the others too; it sends the answer on.
+    if method.starts_with("inbox/") {
+        return None;
+    }
     // A remote session id: `@<node8>/<id>`.
     if let Some(id) = params.get("id").and_then(Value::as_str)
         && let Some((node, rest)) = split_remote(id)
     {
         let mut params = params.clone();
         params["id"] = json!(rest);
-        return Some(
-            mesh.resolve_peer(node)
-                .and_then(|peer| mesh.call(&peer, method, params)),
-        );
+        // The question has the same prefix ([`LiveBackend::merge_peer`]).
+        if let Some((_, ask)) = params["ask"].as_str().and_then(split_remote) {
+            params["ask"] = json!(ask);
+        }
+        return Some(mesh.resolve_peer(node).and_then(|peer| {
+            let mut result = mesh.call(&peer, method, params)?;
+            // A fork or a resumed session is a session there.
+            if matches!(method, "session/fork" | "session/resume")
+                && let Some(new) = result.get("id").and_then(Value::as_str)
+            {
+                result["id"] = json!(format!("{REMOTE_PREFIX}{node}/{new}"));
+            }
+            Ok(result)
+        }));
     }
     if !matches!(method, "session/new" | "session/dispatch") {
         return None;
@@ -301,6 +318,14 @@ pub fn route(mesh: &Arc<Mesh>, method: &str, params: &Value) -> Option<Result<Va
     if let Some(map) = params.as_object_mut() {
         map.remove("node");
     }
+    // The same repository can have another name there.
+    if let Some(name) = params.get("codebase").and_then(Value::as_str) {
+        match mesh.codebase_there(&peer, name) {
+            Ok(Some(there)) => params["codebase"] = json!(there),
+            Ok(None) => {}
+            Err(e) => return Some(Err(e)),
+        }
+    }
     Some(mesh.call(&peer, method, params).map(|mut result| {
         let short = &peer[..8.min(peer.len())];
         for key in ["id", "session", "task"] {
@@ -311,6 +336,44 @@ pub fn route(mesh: &Arc<Mesh>, method: &str, params: &Value) -> Option<Result<Va
         result["node"] = json!(peer);
         result
     }))
+}
+
+/// The tasks of the board on the other computers ([`crate::live::Elsewhere`]).
+#[derive(Debug)]
+pub struct Away(pub Arc<Mesh>);
+
+impl crate::live::Elsewhere for Away {
+    fn start(
+        &self,
+        node: &str,
+        p: &aivory_protocol::rpc::NewSessionParams,
+    ) -> Result<Option<aivory_protocol::rpc::Created>, String> {
+        let mut params = serde_json::to_value(p).map_err(|e| e.to_string())?;
+        params["node"] = json!(node);
+        match route(&self.0, "session/new", &params) {
+            None => Ok(None),
+            Some(result) => serde_json::from_value(result?)
+                .map(Some)
+                .map_err(|e| e.to_string()),
+        }
+    }
+
+    fn answer(&self, p: &aivory_protocol::rpc::AnswerParams) -> Result<(), String> {
+        let params = serde_json::to_value(p).map_err(|e| e.to_string())?;
+        route(&self.0, "session/answer", &params)
+            .unwrap_or_else(|| Err("the session is not on another computer".into()))
+            .map(|_| ())
+    }
+
+    fn free(&self, node: &str, codebase: &str, provider: &str) -> bool {
+        match node {
+            "auto" => self.0.pick(codebase, provider).is_some(),
+            id => self
+                .0
+                .resolve_peer(id)
+                .is_ok_and(|peer| self.0.takes(&peer, codebase, provider)),
+        }
+    }
 }
 
 fn vcs_interval() -> std::time::Duration {

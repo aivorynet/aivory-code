@@ -200,10 +200,34 @@ impl Tools {
         }
     }
 
+    /// The text of an answer to an ask. An answer carries text only, so the images go as paths
+    /// after it; the agents can read a file.
+    pub fn answer(&self, text: String) -> String {
+        answer_text(text, &self.images())
+    }
+
     /// The composer sent its message: the chips and the line go.
     pub fn sent(&mut self) {
         self.attachments.clear();
         self.note = None;
+    }
+}
+
+fn answer_text(text: String, images: &[String]) -> String {
+    if images.is_empty() {
+        return text;
+    }
+    let list: Vec<String> = images.iter().map(|p| format!("- {p}")).collect();
+    let head = if images.len() == 1 {
+        "Look at this image file:"
+    } else {
+        "Look at these image files:"
+    };
+    let list = format!("{head}\n{}", list.join("\n"));
+    if text.trim().is_empty() {
+        list
+    } else {
+        format!("{text}\n\n{list}")
     }
 }
 

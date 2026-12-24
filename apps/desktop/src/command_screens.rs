@@ -782,7 +782,7 @@ impl Render for CommandSetup {
                         .child(text),
                 );
         } else {
-            body = body.child(cmd::label("WAITING FOR THE DAEMON"));
+            body = body.child(cmd::label("STARTING"));
         }
         // Looks, providers and agents: three steel wells that fill the lower half.
         if let Some(w) = &war {
@@ -913,6 +913,8 @@ pub struct CommandUnit {
     tab: UnitTab,
     /// The radio (the last messages): its scroll bar follows the text.
     radio_scroll: gpui::ScrollHandle,
+    /// The radio stays at the newest line unless the owner scrolled up.
+    radio_follow: crate::warroom::skins::operator::kit::Follow,
     console: Entity<SessionConsole>,
     diff: Option<(Option<SessionDiff>, Instant)>,
     busy: bool,
@@ -1007,6 +1009,7 @@ impl CommandUnit {
             controls: Controls::default(),
             tab,
             radio_scroll: gpui::ScrollHandle::new(),
+            radio_follow: Default::default(),
             console,
             diff: None,
             busy: false,
@@ -1046,7 +1049,7 @@ impl CommandUnit {
     }
 
     /// The code changes of the unit: every file with its lines.
-    fn changes(&self) -> AnyElement {
+    fn changes(&self, cx: &Context<Self>) -> AnyElement {
         let files = self
             .diff
             .as_ref()
@@ -1067,7 +1070,9 @@ impl CommandUnit {
             };
             return col.child(cmd::label(text)).into_any_element();
         }
-        let mut left = DIFF_LINES;
+        let total: usize = files.iter().map(|f| f.lines.len()).sum();
+        let key = format!("diff:{}", self.id);
+        let mut left = crate::whole::cap(&key, DIFF_LINES, cx);
         for f in &files {
             col = col.child(div().flex_none().mt(px(8.)).child(cmd::entry(format!(
                 "{} +{} -{}",
@@ -1093,7 +1098,11 @@ impl CommandUnit {
                 break;
             }
         }
-        col.into_any_element()
+        col.children(crate::whole::more(&key, DIFF_LINES, total, cx).map(|d| {
+            d.text_size(crate::ui::ts(cmd::S_LABEL))
+                .text_color(c(cmd::INK, 1.))
+        }))
+        .into_any_element()
     }
 
     fn pane(&self, cx: &Context<Self>) -> Option<Pane> {
@@ -1115,7 +1124,7 @@ impl CommandUnit {
                     id: self.id.clone(),
                     ask: ask.id.clone(),
                     option: None,
-                    text: Some(text),
+                    text: Some(self.tools.answer(text)),
                 },
                 cx,
             );
@@ -1174,7 +1183,6 @@ impl CommandUnit {
         } else {
             s.site(crate::rts::layout::hash(&p.id))
         };
-        let id = self.id.clone();
         let mut side = div()
             .w(px(280.))
             .h_full()
@@ -1302,29 +1310,23 @@ impl CommandUnit {
             );
         }
         side = side.child(helpers);
-        if p.state == SessionState::Parked {
-            side = side.child(cmd::plate("cu-resume", "RESUME", 280., 40., true).on_click(
-                cx.listener(move |this, _, _, cx| act(&this.model, Action::Resume(id.clone()), cx)),
-            ));
-        } else if p.controlled && p.state.is_live() {
-            let (a, b) = (id.clone(), id);
-            side = side.child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .child(
-                        cmd::plate("cu-park", "PARK", 136., 40., false).on_click(cx.listener(
-                            move |this, _, _, cx| act(&this.model, Action::Park(a.clone()), cx),
-                        )),
-                    )
-                    .child(
-                        cmd::plate("cu-stop", "STOP", 136., 40., false).on_click(cx.listener(
-                            move |this, _, _, cx| act(&this.model, Action::Stop(b.clone()), cx),
-                        )),
-                    ),
-            );
-        }
-        side
+        side.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .children(crate::actions::key_buttons(
+                    &self.model,
+                    p,
+                    "cu-key",
+                    cx,
+                    |id, label| {
+                        let wide = label.len() > 8;
+                        let width = if wide { 280. } else { 136. };
+                        cmd::plate(id, label.to_uppercase(), width, 40., label == "Resume")
+                    },
+                )),
+        )
     }
 }
 
@@ -1370,31 +1372,17 @@ impl Render for CommandUnit {
             )));
         }
         if narrow {
-            let id = self.id.clone();
-            if p.state == SessionState::Parked {
-                tabs = tabs.child(cmd::button("cu-resume", "RESUME", Btn::Go).on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        act(&this.model, Action::Resume(id.clone()), cx)
-                    }),
-                ));
-            } else if p.controlled && p.state.is_live() {
-                let (a, b) = (id.clone(), id);
-                tabs = tabs
-                    .child(
-                        cmd::button("cu-park", "PARK", Btn::Plain).on_click(cx.listener(
-                            move |this, _, _, cx| act(&this.model, Action::Park(a.clone()), cx),
-                        )),
-                    )
-                    .child(
-                        cmd::button("cu-stop", "STOP", Btn::Plain).on_click(cx.listener(
-                            move |this, _, _, cx| act(&this.model, Action::Stop(b.clone()), cx),
-                        )),
-                    );
-            }
+            tabs = tabs.children(crate::actions::key_buttons(
+                &self.model,
+                &p,
+                "cu-key",
+                cx,
+                |id, label| cmd::button(id, label.to_uppercase(), Btn::Plain),
+            ));
         }
         if self.tab != UnitTab::Orders {
             let body: AnyElement = if self.tab == UnitTab::Changes {
-                self.changes()
+                self.changes(cx)
             } else {
                 self.console.clone().into_any_element()
             };
@@ -1415,6 +1403,7 @@ impl Render for CommandUnit {
                 .children(side)
                 .child(main);
         }
+        self.radio_follow.session(&p.id, &self.radio_scroll);
         let mut msgs = div()
             .id("cu-radio")
             .flex_1()

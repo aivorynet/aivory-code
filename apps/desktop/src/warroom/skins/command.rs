@@ -26,6 +26,7 @@ use gpui::{
 
 use crate::actions::Action;
 use crate::command_kit::{self as cmd, Btn, c};
+use crate::fleet::Place as _;
 use crate::rts::layout::{Item, Layout, SITE_H, SITE_W, Tool, Village, layout, trail};
 use crate::rts::{
     ROBOT_FOOT, ROBOT_REST, ROBOT_WALK, ROBOT_WORK, Sprite, sprites, terrain, to_render,
@@ -1308,7 +1309,7 @@ impl WarRoomScreen {
                                     ),
                             )
                             .child(
-                                cmd::label(format!("{} · {}", p.codebase, what))
+                                cmd::label(format!("{} · {}", p.place(), what))
                                     .whitespace_nowrap()
                                     .overflow_hidden()
                                     .text_ellipsis(),
@@ -1458,7 +1459,7 @@ impl WarRoomScreen {
                     .text_ellipsis()
                     .text_color(c(cmd::WHITE, 1.)),
             )
-            .child(cmd::label(format!("{} · {}", p.codebase, p.provider)))
+            .child(cmd::label(format!("{} · {}", p.place(), p.provider)))
             .child(cmd::data(work, cmd::S_LABEL).text_color(c(state_color(p.state), 1.)))
             .child(cmd::label(format!(
                 "{} · CONTEXT {}%",
@@ -1506,7 +1507,7 @@ impl WarRoomScreen {
         if let Some(a) = &p.ask {
             let n = a.options.len();
             let mut row = div().flex().flex_wrap().gap(px(6.));
-            for (k, o) in a.options.iter().take(3).enumerate() {
+            for (k, o) in a.options.iter().enumerate() {
                 let kind = if k == 0 {
                     Btn::Go
                 } else if k + 1 == n && n > 1 {

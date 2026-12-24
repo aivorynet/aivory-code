@@ -179,7 +179,19 @@ fn wait_for<T>(d: &Daemon, what: &str, pick: impl Fn(&WarRoom) -> Option<T>) -> 
         if let Some(pane) = snapshot(d).and_then(|w| pick(&w)) {
             return pane;
         }
-        assert!(begin.elapsed() < WAIT, "timeout: {what}");
+        if begin.elapsed() >= WAIT {
+            // The data is synthetic, so the test can print it.
+            let seen: Vec<_> = snapshot(d)
+                .map(|w| w.sessions)
+                .unwrap_or_default()
+                .iter()
+                .map(|p| {
+                    let last = p.tail.last().map(|l| l.text.clone());
+                    format!("{} {:?} {last:?}", p.id, p.state)
+                })
+                .collect();
+            panic!("timeout: {what}, seen: {seen:#?}");
+        }
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -277,7 +289,31 @@ fn codex_and_gemini_runs_start_ask_answer_fork_and_stop() {
     wait_for(&d, "the resumed codex run", |w| {
         pane_of(w, NATIVE_CODEX).filter(|p| tail_has(p, "resumed") && p.state == SessionState::Idle)
     });
+    // aivoryd runs the process now, so the clients offer Pause, Park and Stop.
+    let pane = snapshot(&d).and_then(|w| pane_of(&w, NATIVE_CODEX));
+    assert!(pane.is_some_and(|p| p.controlled));
     ok(&d, "session/park", json!({"id": NATIVE_CODEX}));
+    // Resume right after Park: the process has a moment to end first.
+    ok(&d, "session/resume", json!({"id": NATIVE_CODEX}));
+    wait_for(&d, "the session after resume", |w| {
+        pane_of(w, NATIVE_CODEX)
+            .filter(|p| p.controlled && tail_has(p, "Continue.") && p.state == SessionState::Idle)
+    });
+    let r = call(&d, "session/resume", json!({"id": "no-such-session"}));
+    assert_eq!(r["error"]["code"], code::NOT_FOUND, "{r}");
+    // It stopped at no limit, so there is no plan to make; and nothing was interrupted.
+    let r = call(
+        &d,
+        "session/continueAtReset",
+        json!({"id": NATIVE_CODEX, "on": true}),
+    );
+    assert_eq!(r["error"]["code"], code::INVALID_STATE, "{r}");
+    assert_eq!(ok(&d, "session/interrupted", json!({})), json!({"ids": []}));
+    ok(&d, "session/park", json!({"id": NATIVE_CODEX}));
+    // The parked native session shows as the scan of its file again.
+    wait_for(&d, "the parked codex run", |w| {
+        pane_of(w, NATIVE_CODEX).filter(|p| !p.controlled)
+    });
     ok(&d, "session/stop", json!({"id": run}));
 
     // Gemini: a plan mode run asks, pause cancels the ask, fork is not available.

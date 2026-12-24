@@ -232,7 +232,10 @@ impl WarRoomScreen {
         let epm = self.board.events.len();
 
         // Queue: the tasks that wait for a free slot, and the slots in use.
-        let used = gates.lists[WORKING].len();
+        let used = gates.lists[WORKING]
+            .iter()
+            .filter(|s| s.machine.is_none())
+            .count();
         let queue = div()
             .flex()
             .flex_col()
@@ -325,7 +328,11 @@ impl WarRoomScreen {
                 format!("${:.2}", self.shown.1),
                 tk().ink,
             ))
-            .child(metric("Avg wait for you", avg, tk().q_text));
+            .child(metric(
+                "Avg wait for you",
+                avg.clone(),
+                if avg == "none" { tk().ink } else { tk().q_text },
+            ));
 
         div()
             .flex_none()

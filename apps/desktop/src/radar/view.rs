@@ -662,7 +662,7 @@ impl RadarView {
 impl Render for RadarView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(coord) = self.coord.clone() else {
-            return empty_card("Loads the radar from aivoryd…").into_any_element();
+            return empty_card("Loading the radar…").into_any_element();
         };
         if coord.hits.is_empty() {
             return empty_card("No pair of sessions changes the same code.").into_any_element();

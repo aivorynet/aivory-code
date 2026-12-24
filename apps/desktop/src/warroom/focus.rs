@@ -11,6 +11,7 @@ use gpui::{Context, Div, FontWeight, SharedString, Window, div, px, relative, rg
 
 use super::decisions::{decisions, diff_rows};
 use super::{BodyKey, FocusTab, WarRoomEvent, WarRoomScreen};
+use crate::fleet::Place as _;
 use crate::theme::*;
 use crate::ui;
 
@@ -266,7 +267,7 @@ impl WarRoomScreen {
                         div()
                             .text_color(rgb(tk().ink))
                             .whitespace_nowrap()
-                            .child(format!("{} / {}", pane.codebase, pane.part)),
+                            .child(format!("{} / {}", pane.place(), pane.part)),
                     )
                     .child(
                         div()
@@ -400,7 +401,7 @@ impl WarRoomScreen {
                     .pb(px(8.))
                     .text_color(rgb(tk().ink))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(format!("{} / {}", pane.codebase, pane.part)),
+                    .child(format!("{} / {}", pane.place(), pane.part)),
             );
         for (i, f) in files.iter().enumerate() {
             let on = i == pick;

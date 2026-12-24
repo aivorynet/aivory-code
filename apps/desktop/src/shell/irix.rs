@@ -105,7 +105,7 @@ impl Shell {
                 // Pending decisions always show here; red when some wait.
                 entry("tc-decisions", "Decisions".to_string(), open)
                     .when(!open, |d| {
-                        d.text_color(rgb(if asks > 0 { 0xB3141C } else { TEXT }))
+                        d.text_color(rgb(if asks > 0 { 0x8E0E15 } else { TEXT }))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if asks > 0 {
@@ -115,6 +115,28 @@ impl Shell {
                         }
                     })),
             )
+            .child(
+                entry("tc-sessions", "Sessions".to_string(), false)
+                    .tooltip(crate::ui::tip("All sessions (Ctrl K)"))
+                    .on_click(|_, _, cx| crate::roster::open(cx)),
+            )
+            .children(self.model.read(cx).fleet.label().map(|text| {
+                let jobs = self.model.read(cx).fleet.running() > 0;
+                entry(
+                    "tc-computers",
+                    format!("Computers {}", self.model.read(cx).fleet.count()),
+                    false,
+                )
+                .tooltip(crate::ui::tip(text))
+                .on_click(move |_, _, cx| {
+                    let view = if jobs {
+                        crate::roster::View::Jobs
+                    } else {
+                        crate::roster::View::Computers
+                    };
+                    crate::roster::open_view(view, cx);
+                })
+            }))
             .children(crate::new_session::launch_buttons_open(
                 "irix",
                 self.launcher_open(cx),

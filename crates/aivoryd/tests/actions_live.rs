@@ -162,7 +162,7 @@ fn a_pinned_repo_shows_without_a_session_and_survives_a_restart() {
 
         let cb = d.ok("repos/add", json!({ "path": text(&root) }));
         assert_eq!(cb["id"], "shop");
-        assert_eq!(cb["daemon"], "this machine");
+        assert_eq!(cb["daemon"], "this computer");
         assert!(
             d.view().codebase("shop").is_some(),
             "the view has it at once"

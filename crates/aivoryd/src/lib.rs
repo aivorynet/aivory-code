@@ -17,6 +17,7 @@ pub mod fork;
 pub mod gitdiff;
 pub mod iroh_link;
 pub mod ledger;
+pub mod limits;
 pub mod live;
 pub mod mesh;
 pub mod mesh_host;
@@ -31,6 +32,7 @@ pub mod schedule;
 pub mod server;
 pub mod snapshots;
 pub mod theme;
+pub mod work;
 
 pub use config::Config;
 pub use endpoint::Endpoint;

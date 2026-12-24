@@ -61,9 +61,11 @@ impl Listener {
             None => create_instance(&address(&self.name), false)?,
         };
         let pipe = Arc::new(pipe);
-        connect_instance(&PipeIo::new(Arc::clone(&pipe))?)?;
-        // Keep a listening instance ready for the next client.
+        let connected = connect_instance(&PipeIo::new(Arc::clone(&pipe))?);
+        // Keep a listening instance ready for the next client, also when this one left already:
+        // the name must always have an instance.
         self.pending = Some(create_instance(&address(&self.name), false)?);
+        connected?;
         connection(pipe)
     }
 }
@@ -126,15 +128,18 @@ pub fn connect(name: &str) -> io::Result<Connection> {
             .open(&path)
         {
             Ok(pipe) => return connection(Arc::new(OwnedHandle::from(pipe))),
-            Err(e)
-                if matches!(
-                    e.raw_os_error(),
-                    Some(ERROR_PIPE_BUSY | ERROR_FILE_NOT_FOUND)
-                ) && started.elapsed() < CONNECT_RETRY =>
-            {
+            Err(e) => {
+                let limit = match e.raw_os_error() {
+                    Some(ERROR_FILE_NOT_FOUND) => CONNECT_RETRY,
+                    // Busy: the daemon runs. On a loaded computer it needs longer.
+                    Some(ERROR_PIPE_BUSY) => CONNECT_RETRY * 5,
+                    _ => return Err(e),
+                };
+                if started.elapsed() >= limit {
+                    return Err(e);
+                }
                 std::thread::sleep(Duration::from_millis(20));
             }
-            Err(e) => return Err(e),
         }
     }
 }

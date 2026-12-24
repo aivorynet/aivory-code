@@ -30,3 +30,8 @@ CLI gives the same functions to agents that prefer the shell.
   coordination layer. The limit of 10 tools stays.
 - There is no `aiv` CLI. The command line is `aivoryd` (`list`, `show`, `resume`, `serve`,
   `call`, `map`). An `aiv` alias is open.
+
+## Amended 2026-12-23
+- `run_on` is the tenth tool: run a command on a paired machine, wait for it, read its log, stop it
+  (ADR 0026). The endpoint offers it only when another machine is paired. A start asks like a shell
+  command, with one rule per machine and command.

@@ -12,6 +12,7 @@ use super::{
     state_tone, tier, wait_text, width_class, wrap_index,
 };
 use crate::actions::Action;
+use crate::fleet::Place as _;
 use crate::theme::*;
 use crate::ui;
 use crate::warroom::{WarRoomEvent, WarRoomScreen};
@@ -132,7 +133,7 @@ impl WarRoomScreen {
                     .flex_none()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(tk().ink_2))
-                    .child("Codebases"),
+                    .child("Repos"),
             )
             .child(
                 div()
@@ -141,7 +142,7 @@ impl WarRoomScreen {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .child("One line per session, from its codebase to its gate"),
+                    .child("One line per session, from its repo to its state"),
             )
             .child(super::stream::legend_item(
                 SessionState::NeedsYou,
@@ -235,9 +236,9 @@ impl WarRoomScreen {
                     .cursor_pointer()
                     .when(!on, |d| d.hover(|s| s.shadow(ui::card_shadow_hover())))
                     .tooltip(ui::tip(if on {
-                        "Filter on: only this codebase. Click to show all."
+                        "Filter on: only this repo. Click to show all."
                     } else {
-                        "Show only this codebase"
+                        "Show only this repo"
                     }))
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         let next = hovered.then(|| hover_name.clone());
@@ -798,7 +799,7 @@ impl WarRoomScreen {
                     .child(
                         tip_line(
                             "ask-where",
-                            format!("{} / {} · {}", pane.codebase, pane.part, kind_label(pane)),
+                            format!("{} / {} · {}", pane.place(), pane.part, kind_label(pane)),
                         )
                         .flex_1()
                         .min_w(ui::sw(140.)),

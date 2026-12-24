@@ -219,7 +219,7 @@ pub fn button(
         .when(busy, |d| d.opacity(0.6))
         .when(primary && !crate::ui::irix(), |d| {
             d.bg(rgb(tk().primary))
-                .text_color(rgb(tk().card))
+                .text_color(rgb(crate::ui::on_primary()))
                 .hover(|s| s.bg(rgb(tk().primary_hover)))
         })
         .when(!primary && !crate::ui::irix(), |d| {

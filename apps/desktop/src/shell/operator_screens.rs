@@ -40,8 +40,8 @@ pub enum OperatorEvent {
     /// Open the pairing card of the full settings screen.
     PairPhone,
     OpenSession(String),
-    /// The full Settings screen.
-    AllSettings,
+    /// The full version of the screen on view.
+    Full,
 }
 
 /// The Operator screens, made when they first show, then kept.
@@ -276,7 +276,7 @@ pub(super) fn list_row(
                     div()
                         .overflow_hidden()
                         .when(!wrap, |d| d.whitespace_nowrap().text_ellipsis())
-                        .when(wrap, |d| d.max_h(px(30.)))
+                        .when(wrap, |d| d.line_clamp(2))
                         .text_size(ts(T_LABEL))
                         .text_color(rgb(if on { 0x1D3A50 } else { BLUE_SOFT }))
                         .child(sub.to_string()),
@@ -615,13 +615,17 @@ impl Render for OperatorInbox {
             );
         }
 
+        tabs = tabs.child(
+            btn("mi-full".into(), "Full inbox ›", false)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(OperatorEvent::Full))),
+        );
         // The list.
         let mut list = div().flex().flex_col().child(tabs).child(table_head(&[
             ("NO", 36.),
             ("SESSION", 0.),
             ("AGE", 64.),
         ]));
-        for (k, it) in items.iter().take(12).enumerate() {
+        for (k, it) in items.iter().enumerate() {
             let id = it.id.clone();
             list = list.child(
                 list_row(
@@ -710,7 +714,7 @@ impl Render for OperatorInbox {
                     .flex_col()
                     .gap(px(4.))
                     .child(caption("Your decision"));
-                for (k, o) in it.options.iter().take(5).enumerate() {
+                for (k, o) in it.options.iter().enumerate() {
                     let (id, opt) = (it.id.clone(), o.clone());
                     options = options.child(
                         btn(format!("mi-opt-{k}"), &format!("{}  {}", k + 1, o), k == 0).on_click(
@@ -762,7 +766,6 @@ impl Render for OperatorInbox {
                         body = body.child(caption("Plan")).children(
                             it.steps
                                 .iter()
-                                .take(6)
                                 .enumerate()
                                 .map(|(k, s)| prose(&format!("{}. {s}", k + 1))),
                         );
@@ -770,7 +773,7 @@ impl Render for OperatorInbox {
                 }
                 Side::Files => {
                     body = body.child(caption(&format!("Files changed · {}", it.files.len())));
-                    for f in it.files.iter().take(12) {
+                    for f in &it.files {
                         body = body.child(prose(f));
                     }
                 }
@@ -1016,6 +1019,10 @@ impl Render for OperatorTasks {
             );
         }
         tabs = tabs.child(
+            btn("mt-full".into(), "Full tasks ›", false)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(OperatorEvent::Full))),
+        );
+        tabs = tabs.child(
             div()
                 .id("mt-autopilot")
                 .flex_none()
@@ -1061,7 +1068,7 @@ impl Render for OperatorTasks {
             .or(tasks.first())
             .cloned();
         let mut list = div().flex().flex_col().child(tabs);
-        for (k, t) in tasks.iter().take(9).enumerate() {
+        for (k, t) in tasks.iter().enumerate() {
             let id = t.id.clone();
             let c = if t.waiting_for.is_some() {
                 BLUE_HI
@@ -1287,7 +1294,7 @@ impl Render for OperatorRepos {
             "F4",
             "Repos",
             vec![
-                ("codebases".into(), war.codebases.len().to_string()),
+                ("repos".into(), war.codebases.len().to_string()),
                 ("live sessions".into(), war.counts().live.to_string()),
                 ("waiting".into(), war.counts().needs_you.to_string()),
                 (
@@ -1300,7 +1307,12 @@ impl Render for OperatorRepos {
                 ),
             ],
         );
-        let mut list = div().flex().flex_col();
+        let mut list = div().flex().flex_col().child(
+            div().flex().pb(px(14.)).child(
+                btn("mr-full".into(), "Full repos ›", false)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(OperatorEvent::Full))),
+            ),
+        );
         for (k, c) in war.codebases.iter().enumerate() {
             let id = c.id.clone();
             let w = waits(&c.id);
@@ -1320,13 +1332,13 @@ impl Render for OperatorRepos {
                 })),
             );
         }
-        let list = mon("mr-list", true, "Codebases", "1", "pick a codebase", list)
+        let list = mon("mr-list", true, "Repos", "1", "pick a repo", list)
             .w(px(470.))
             .flex_none()
             .into_any_element();
 
         let mut body = div().flex().flex_col().gap(px(12.));
-        let mut title = "Codebase".to_string();
+        let mut title = "Repo".to_string();
         if let Some(c) = &cur {
             title = c.id.clone();
             let sessions: Vec<_> = war
@@ -1346,7 +1358,7 @@ impl Render for OperatorRepos {
                 )
                 .child(code(&c.path))
                 .child(caption(&format!("Parts · {}", c.parts.len())));
-            for p in c.parts.iter().take(6) {
+            for p in &c.parts {
                 body = body.child(prose(&format!("{} · {}", p.name, p.paths.join(", "))));
             }
             let commits = self.model.update(cx, |m, cx| m.commits_of(&c.id, cx));
@@ -1379,7 +1391,7 @@ impl Render for OperatorRepos {
                 }
             }
             body = body.child(caption(&format!("Live sessions · {}", sessions.len())));
-            for (k, s) in sessions.iter().take(6).enumerate() {
+            for (k, s) in sessions.iter().enumerate() {
                 let id = s.id.clone();
                 body = body.child(
                     list_row(
@@ -1397,20 +1409,13 @@ impl Render for OperatorRepos {
                 );
             }
             if sessions.is_empty() {
-                body = body.child(prose("No live session in this codebase."));
+                body = body.child(prose("No live session in this repo."));
             }
         }
-        let detail = mon(
-            "mr-detail",
-            true,
-            &title,
-            "2",
-            "facts of the codebase",
-            body,
-        )
-        .flex_1()
-        .min_w(px(0.))
-        .into_any_element();
+        let detail = mon("mr-detail", true, &title, "2", "facts of the repo", body)
+            .flex_1()
+            .min_w(px(0.))
+            .into_any_element();
         page(head, vec![list, detail])
     }
 }
@@ -1501,14 +1506,14 @@ fn look_blurb(name: &str) -> &'static str {
             "An operator console: blue screens for information, green screens for agents, F-keys in the top line."
         }
         "Neon" => {
-            "A full-screen city. A district is a codebase, a tower is a session, neon panels float over it."
+            "A full-screen city. A district is a repo, a tower is a session, neon panels float over it."
         }
         "Navigator" => {
             "A 3D file-system view is the navigation. IRIX-style windows and a toolchest bar."
         }
         "Holo" => "See-through glass panels over slow rings. One decision at a time.",
         "Tactical" => {
-            "A radar: the bearing is the codebase, the range is the time since a session moved."
+            "A radar: the bearing is the repo, the range is the time since a session moved."
         }
         "Command" => {
             "A command deck: pixel-art rooms, steel panels. One decision at a time over a calm map."
@@ -1562,7 +1567,7 @@ impl Render for OperatorSettings {
         }
         menu = menu.child(
             menu_item("ms-all".into(), "All settings ›", None, false)
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(OperatorEvent::AllSettings))),
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(OperatorEvent::Full))),
         );
         menu = menu.child(
             menu_item("ms-pair".into(), "Pair a phone ›", None, false)
@@ -1633,7 +1638,7 @@ impl Render for OperatorSettings {
                         )
                     })
                     .child(prose(
-                        "The choice is saved in the settings of the daemon.",
+                        "The choice is saved.",
                     ))
                     .child(caption("Keys"))
                     .child(prose("F1 war room · F2 inbox · F3 tasks · F4 repos · F5 settings"))
@@ -1678,7 +1683,7 @@ impl Render for OperatorSettings {
                     0 => {
                         body = body
                             .child(prose(&format!(
-                                "Autopilot is {}. When it is on, the daemon starts queued tasks while fewer than {max} sessions run.",
+                                "Autopilot is {}. When it is on, queued tasks start by themselves while fewer than {max} sessions run.",
                                 if auto { "on" } else { "off" }
                             )))
                             .child(

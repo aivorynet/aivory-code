@@ -49,6 +49,12 @@ pub trait AgentTools: Send + Sync {
     fn extra_tools(&self) -> Vec<Value> {
         Vec::new()
     }
+
+    /// Tools that change something (`run_on`). The server lists and serves them like the extra
+    /// tools, but the permission tool asks the user.
+    fn guarded_tools(&self) -> Vec<Value> {
+        Vec::new()
+    }
 }
 
 static DEFAULT: RwLock<Option<Arc<dyn AgentTools>>> = RwLock::new(None);
@@ -79,11 +85,27 @@ pub(super) fn is_prefixed_code_tool(name: &str) -> bool {
 
 /// True when the provider serves the tool as an extra tool (see [`AgentTools::extra_tools`]).
 pub(super) fn serves(provider: &dyn AgentTools, name: &str) -> bool {
+    names(&provider.extra_tools(), name)
+}
+
+/// True when the provider serves the tool as a guarded tool.
+pub(super) fn guards(provider: &dyn AgentTools, name: &str) -> bool {
+    names(&provider.guarded_tools(), name)
+}
+
+fn names(list: &[Value], name: &str) -> bool {
     let bare = name.strip_prefix(PREFIX).unwrap_or(name);
-    provider
-        .extra_tools()
-        .iter()
+    list.iter()
         .any(|d| d.get("name").and_then(Value::as_str) == Some(bare))
+}
+
+/// A call of `run_on` that starts nothing: it reads, waits, or stops a job.
+pub(super) fn is_job_look(name: &str, input: &Value) -> bool {
+    name.strip_prefix(PREFIX) == Some("run_on")
+        && matches!(
+            input.get("action").and_then(Value::as_str),
+            Some("wait" | "log" | "stop")
+        )
 }
 
 /// True for `mcp__aivory__<extra tool>` of the provider: the permission tool lets it pass.

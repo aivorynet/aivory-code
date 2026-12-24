@@ -5,6 +5,7 @@
 
 use std::time::Instant;
 
+use crate::fleet::Place as _;
 use crate::ui;
 use aivory_protocol::Pane;
 use aivory_protocol::rpc::{SessionRef, method};
@@ -178,7 +179,7 @@ impl HoloFocus {
                 id: pane.id.clone(),
                 ask: ask.id.clone(),
                 option: None,
-                text: Some(text),
+                text: Some(self.tools.answer(text)),
             },
             _ => {
                 let prefs = self.controls.current(&pane);
@@ -363,7 +364,7 @@ fn facts_block(p: &aivory_protocol::Pane, mins: impl std::fmt::Display) -> Div {
                 .flex()
                 .gap(px(10.))
                 .child(tile("Provider", p.provider.clone(), PK))
-                .child(tile("Project", p.codebase.clone(), PK)),
+                .child(tile("Project", p.place(), PK)),
         )
         .child(
             div()
@@ -500,14 +501,11 @@ impl Render for HoloFocus {
                     .into_any_element(),
             );
         }
-        if let Some(next) = (0..sessions.len()).find(|k| !shown.contains(k)) {
-            let more = sessions.len() - shown.len();
-            let sid = sessions[next].0.clone();
+        let more = sessions.len().saturating_sub(shown.len());
+        if more > 0 {
             left_tabs.push(
                 tab("lf-s-more", &format!("+{more}"), PK, false)
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(HoloFocusEvent::Open(sid.clone()));
-                    }))
+                    .on_click(|_, _, cx| crate::roster::open(cx))
                     .into_any_element(),
             );
         }
@@ -566,10 +564,21 @@ impl Render for HoloFocus {
         if !p.model.is_empty() {
             meta.push_str(&format!(" · {}", p.model));
         }
-        meta.push_str(&format!(" · {}", p.codebase));
+        meta.push_str(&format!(" · {}", p.place()));
         if let Some(t) = turn_of(&p) {
             meta.push_str(&format!(" · turn {t:02}"));
         }
+
+        let keys = crate::actions::key_buttons(&self.model, &p, "lf-key", cx, |id, label| {
+            pill(id, GY, label)
+        });
+        let head = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .child(th(meta).flex_1().min_w(px(120.)))
+            .children(keys);
 
         let ask_card = p.ask.as_ref().map(|ask| {
             let mut buttons = div().flex().flex_wrap().gap(px(8.));
@@ -806,7 +815,7 @@ impl Render for HoloFocus {
                             .text_color(rgb(TXT))
                             .child(p.title.clone()),
                     )
-                    .child(th(meta)),
+                    .child(head),
             )
             .child(ui::with_thumb(
                 chat,
@@ -865,7 +874,8 @@ impl Render for HoloFocus {
                 });
                 if let Some(f) = current {
                     let mut lines_box = scroll_box("lf-diff").pr(px(8.));
-                    for l in f.lines.iter().take(DIFF_LINES) {
+                    let key = format!("diff:{}", f.path);
+                    for l in f.lines.iter().take(crate::whole::cap(&key, DIFF_LINES, cx)) {
                         let (mark, c) = match l.kind {
                             DiffLineKind::Added => ('+', PK),
                             DiffLineKind::Removed => ('−', PE),
@@ -888,6 +898,10 @@ impl Render for HoloFocus {
                                 .child(text),
                         );
                     }
+                    lines_box = lines_box.children(
+                        crate::whole::more(&key, DIFF_LINES, f.lines.len(), cx)
+                            .map(|d| d.text_color(rgb(PK))),
+                    );
                     right = right.child(lines_box);
                 } else {
                     right = right

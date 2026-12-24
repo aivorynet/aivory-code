@@ -1,11 +1,12 @@
 # Screenshot every screen of every look of the AIVory desktop app. No mouse, no keys, no focus.
-# Usage: shoot.ps1 -Exe <copy of aivory.exe> -Out <dir> [-Looks a,b] [-Screens x,y]
+# Usage: shoot.ps1 -Exe <copy of aivory.exe> -Out <dir> [-Looks a,b] [-Screens x,y] [-Sessions n]
 param(
   [Parameter(Mandatory)][string]$Exe,
   [Parameter(Mandatory)][string]$Out,
   [string[]]$Looks = @('minimal','bridge','operator','neon','navigator','holo','tactical','command'),
   [string[]]$Screens = @(),
   [string]$Fit = '',   # force the text fit, for example 1.4 (a 4K window at 100 %)
+  [int]$Sessions = 0,  # the demo shows exactly this number of live sessions
   [string]$Size = ''   # logical window size, for example 2560x1440; the PNG keeps the real client size
 )
 $ErrorActionPreference = 'Stop'
@@ -84,10 +85,15 @@ $all = [ordered]@{
   'settings' = @{ AIVORY_SCREEN = 'settings' }
   'newsession' = @{ AIVORY_LAUNCH = 'session' }
   'organizer' = @{ AIVORY_LAUNCH = 'organizer' }
+  'sessions' = @{ AIVORY_ROSTER = '1' }                                       # the list of all sessions (Ctrl K)
+  'computers' = @{ AIVORY_ROSTER = 'computers'; AIVORY_DEMO_COMPUTERS = '1' }   # the paired computers
+  'jobs'     = @{ AIVORY_ROSTER = 'jobs'; AIVORY_DEMO_COMPUTERS = '1' }        # the commands on other computers
+  'fleet'    = @{ AIVORY_SCREEN = 'warroom'; AIVORY_DEMO_COMPUTERS = '1' }     # the war room with paired computers
+  'fullinbox' = @{ AIVORY_SCREEN = 'inbox'; AIVORY_FULL = '1' }              # Bridge, Neon, Operator: the full screen
 }
 # 'lens' has no env hook (Screen::Lens opens from a Repos file click only): not covered.
 $names = if ($Screens.Count) { $Screens } else { @($all.Keys) }
-$envKeys = 'AIVORY_LOOK','AIVORY_SITE','AIVORY_SESSION','AIVORY_FOCUS','AIVORY_FOCUS_VIEW','AIVORY_SCREEN','AIVORY_LAUNCH','AIVORY_SETTINGS','AIVORY_SELECT'
+$envKeys = 'AIVORY_LOOK','AIVORY_SITE','AIVORY_SESSION','AIVORY_FOCUS','AIVORY_FOCUS_VIEW','AIVORY_SCREEN','AIVORY_LAUNCH','AIVORY_SETTINGS','AIVORY_SELECT','AIVORY_ROSTER','AIVORY_FULL','AIVORY_DEMO_COMPUTERS'
 $waits = 3, 5, 8   # seconds after the window is found: three different waits
 $failed = @()
 
@@ -98,6 +104,7 @@ function Shoot($look, $name, $png) {
   foreach ($k in $envKeys) { $psi.EnvironmentVariables.Remove($k) }
   $psi.EnvironmentVariables['AIVORY_LOOK'] = $look
   $psi.EnvironmentVariables.Remove('AIVORY_FIT'); if ($Fit) { $psi.EnvironmentVariables['AIVORY_FIT'] = $Fit }
+  $psi.EnvironmentVariables.Remove('AIVORY_DEMO_SESSIONS'); if ($Sessions -gt 0) { $psi.EnvironmentVariables['AIVORY_DEMO_SESSIONS'] = "$Sessions" }
   $psi.EnvironmentVariables.Remove('AIVORY_WINDOW'); if ($Size) { $psi.EnvironmentVariables['AIVORY_WINDOW'] = $Size }
   foreach ($kv in $all[$name].GetEnumerator()) { $psi.EnvironmentVariables[$kv.Key] = $kv.Value }
   $p = [System.Diagnostics.Process]::Start($psi)

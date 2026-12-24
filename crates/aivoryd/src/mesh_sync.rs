@@ -211,6 +211,7 @@ impl FileSync {
                 online.into_iter().filter(|p| info.to.contains(p)).collect()
             }
         };
+        let mut fresh: Vec<String> = Vec::new();
         let sends: Vec<(String, Vec<String>, Vec<String>)> = {
             let mut shares = self.lock_shares();
             let Some(share) = shares.get_mut(id) else {
@@ -223,6 +224,9 @@ impl FileSync {
             targets
                 .iter()
                 .map(|peer| {
+                    if !share.sent.contains_key(peer) {
+                        fresh.push(peer.clone());
+                    }
                     let have = share.sent.entry(peer.clone()).or_default();
                     let put: Vec<String> = files
                         .iter()
@@ -238,6 +242,13 @@ impl FileSync {
                 })
                 .collect()
         };
+        for peer in &fresh {
+            // The mirror can hold files of an earlier share that are gone here. An older daemon
+            // does not know the method and keeps them.
+            let paths: Vec<&String> = files.keys().collect();
+            let params = json!({ "name": info.name, "paths": paths });
+            let _ = self.mesh.request(peer, "mesh/keep", params).await;
+        }
         for (peer, put, del) in sends {
             for path in put {
                 let entry = &files[&path];
@@ -245,7 +256,10 @@ impl FileSync {
                     Ok(()) => self.mark(id, &peer, &path, Some(entry.sha.clone())),
                     Err(e) => {
                         self.set_error(id, format!("{}: {e}", short(&peer)));
-                        break;
+                        // One bad file does not stop the others. A lost link does.
+                        if !self.mesh.online().contains(&peer) {
+                            break;
+                        }
                     }
                 }
             }
@@ -394,6 +408,27 @@ impl FileSync {
         Ok(json!({ "ok": true }))
     }
 
+    /// Remove the files of a mirror that the sender does not have any more.
+    fn keep(&self, peer: &str, p: &Value) -> Result<Value, String> {
+        let name = p["name"].as_str().unwrap_or_default();
+        let paths: std::collections::HashSet<&str> = p["paths"]
+            .as_array()
+            .ok_or("no list of paths")?
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        if !safe_name(name) {
+            return Err(format!("refused name '{name}'"));
+        }
+        let dir = self.mirror_dir(peer, name);
+        let mut here = Vec::new();
+        walk(&dir, &dir, &mut here);
+        for path in here.iter().filter(|p| !paths.contains(p.as_str())) {
+            let _ = std::fs::remove_file(dir.join(path));
+        }
+        Ok(json!({ "ok": true }))
+    }
+
     /// The local file of a mirror path. Only relative paths without `..` pass.
     fn target(&self, peer: &str, name: &str, path: &str) -> Result<PathBuf, String> {
         if !safe_name(name) || !safe_rel(path) {
@@ -419,6 +454,7 @@ impl MeshFiles for FileSync {
         match method {
             "mesh/put" => self.put(peer, &params),
             "mesh/del" => self.del(peer, &params),
+            "mesh/keep" => self.keep(peer, &params),
             _ => Err(format!("'{method}' is not a file method")),
         }
     }

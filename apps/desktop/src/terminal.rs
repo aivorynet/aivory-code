@@ -40,7 +40,7 @@ pub fn terminal_commands(cwd: &str) -> Vec<(&'static str, Vec<String>)> {
 /// Open a terminal in `cwd`. `Err` names what failed.
 pub fn open(cwd: &str) -> Result<(), String> {
     if cwd.trim().is_empty() {
-        return Err("The daemon did not tell its folder.".to_string());
+        return Err("The folder is not known.".to_string());
     }
     let mut last = String::from("No terminal program was found.");
     for (program, args) in terminal_commands(cwd) {

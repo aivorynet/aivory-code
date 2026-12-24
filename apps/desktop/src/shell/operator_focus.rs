@@ -20,6 +20,7 @@ use super::operator_screens::{btn, head_line, page, page_full};
 use crate::actions::{Action, act};
 use crate::compose::{self, Tools};
 use crate::compose_controls::{ControlStyle, Controls};
+use crate::fleet::Place as _;
 use crate::media::{self, MediaStyle};
 use crate::model::Model;
 use crate::session_console::{ConsoleEvent, ConsoleLook, SessionConsole, take_want_code};
@@ -216,7 +217,7 @@ impl OperatorFocus {
                 id: pane.id.clone(),
                 ask: ask.id.clone(),
                 option: None,
-                text: Some(text),
+                text: Some(self.tools.answer(text)),
             },
             _ => {
                 crate::compose_controls::submit(&self.model, &pane, text, images, prefs, cx);
@@ -358,30 +359,40 @@ impl Render for OperatorFocus {
             .py(px(6.))
             .flex_wrap()
             .gap(px(12.));
+        // Stop asks a second time here, so it is not one of the shared keys.
         let sid = p.id.clone();
-        head = head
-            .child(
-                btn("mf-pause".into(), "Pause", false).on_click(cx.listener({
-                    let sid = sid.clone();
-                    move |this, _, _, cx| act(&this.model, Action::Pause(sid.clone()), cx)
-                })),
-            )
-            .child(
-                btn(
-                    "mf-stop".into(),
-                    if self.stop_ask { "Stop now?" } else { "Stop" },
-                    self.stop_ask,
+        let m = self.model.read(cx);
+        let all = crate::actions::session_keys(&p, m.owns(&p), |at| m.clock(at));
+        let can_stop = all.iter().any(|k| matches!(k.action, Action::Stop(_)));
+        let keys: Vec<_> = all
+            .into_iter()
+            .filter(|k| !matches!(k.action, Action::Stop(_)))
+            .map(|k| {
+                btn(format!("mf-key-{}", k.id), &k.label, false).on_click(
+                    cx.listener(move |this, _, _, cx| act(&this.model, k.action.clone(), cx)),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.stop_ask {
-                        this.stop_ask = false;
-                        act(&this.model, Action::Stop(sid.clone()), cx);
-                    } else {
-                        this.stop_ask = true;
-                    }
-                    cx.notify();
-                })),
-            )
+            })
+            .collect();
+        head = head
+            .children(keys)
+            .when(can_stop, |d| {
+                d.child(
+                    btn(
+                        "mf-stop".into(),
+                        if self.stop_ask { "Stop now?" } else { "Stop" },
+                        self.stop_ask,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.stop_ask {
+                            this.stop_ask = false;
+                            act(&this.model, Action::Stop(sid.clone()), cx);
+                        } else {
+                            this.stop_ask = true;
+                        }
+                        cx.notify();
+                    })),
+                )
+            })
             .child(
                 btn("mf-back".into(), "‹ War room", false)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(OperatorFocusEvent::Back))),
@@ -463,7 +474,7 @@ impl Render for OperatorFocus {
                     .text_size(ts(T_ENTRY))
                     .text_color(rgb(FOOT))
                     .hover(|h| h.text_color(rgb(GREEN_HI)))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(OperatorFocusEvent::Back)))
+                    .on_click(|_, _, cx| crate::roster::open(cx))
                     .child(format!("+{} more", sessions.len() - shown)),
             );
         }
@@ -714,7 +725,7 @@ impl Render for OperatorFocus {
                 "1",
                 GREEN,
                 vec![
-                    (format!("{} · {}", p.provider, p.codebase), GREEN_HI),
+                    (format!("{} · {}", p.provider, p.place()), GREEN_HI),
                     (format!("· {state_word} {mins} min"), FOOT),
                 ],
                 f32::from(ui::sw(30.)),

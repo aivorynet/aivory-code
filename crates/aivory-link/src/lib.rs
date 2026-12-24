@@ -35,3 +35,7 @@ pub const ALPN: &[u8] = b"aivory/rpc/1";
 /// the same as on [`ALPN`]; the first stream carries `mesh/hello`, and each later request has a
 /// stream of its own.
 pub const MESH_ALPN: &[u8] = b"aivory/mesh/1";
+
+/// The application protocol for jobs on another machine of the mesh: one request per stream,
+/// then the file list, the files, or the log.
+pub const WORK_ALPN: &[u8] = b"aivory/work/1";

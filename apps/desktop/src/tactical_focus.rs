@@ -19,6 +19,7 @@ use crate::actions::{Action, act};
 use crate::compose::{self, Tools};
 use crate::compose_controls::{ControlStyle, Controls};
 use crate::console::display::{DKind, last};
+use crate::fleet::Place as _;
 use crate::media::{self, MediaStyle};
 use crate::model::Model;
 use crate::session_console::{ConsoleEvent, ConsoleLook, SessionConsole};
@@ -184,7 +185,7 @@ impl TacticalFocus {
                 id: pane.id.clone(),
                 ask: ask.id.clone(),
                 option: None,
-                text: Some(text),
+                text: Some(self.tools.answer(text)),
             },
             _ => {
                 let prefs = self.controls.current(&pane);
@@ -263,7 +264,10 @@ impl Render for TacticalFocus {
             .unwrap_or_default();
         contacts.sort_by(|a, b| (!a.2, &a.0).cmp(&(!b.2, &b.0)));
         // Room for the tabs: the window less the page padding and the buttons at the right.
-        let room = vw - 64. - 300. * ui::factor();
+        let controls = crate::actions::key_buttons(&self.model, &p, "tf-key", cx, |id, label| {
+            navb(id, &label.to_uppercase(), false)
+        });
+        let room = vw - 64. - (300. + 84. * controls.len() as f32) * ui::factor();
         let mut used = 0.;
         let mut shown: Vec<&(String, String, bool)> = Vec::new();
         if let Some(cur) = contacts.iter().find(|x| x.0 == self.id) {
@@ -328,6 +332,7 @@ impl Render for TacticalFocus {
             }
         }
         menu.push(div().flex_1().into_any_element());
+        menu.extend(controls);
         menu.push(back);
 
         // ---- the intercept log -------------------------------------------------------------
@@ -755,7 +760,8 @@ impl Render for TacticalFocus {
             .flex()
             .flex_col();
         if let Some(f) = cur {
-            for l in f.lines.iter().take(150) {
+            let key = format!("diff:{}", f.path);
+            for l in f.lines.iter().take(crate::whole::cap(&key, 150, cx)) {
                 let (sign, color) = match l.kind {
                     DiffLineKind::Added => ("+", tac::INK),
                     DiffLineKind::Removed => ("-", tac::LABEL),
@@ -774,6 +780,11 @@ impl Render for TacticalFocus {
                         .child(div().flex_1().min_w(px(0.)).child(l.text.clone())),
                 );
             }
+            diff_view =
+                diff_view.children(crate::whole::more(&key, 150, f.lines.len(), cx).map(|d| {
+                    d.text_size(ui::ts(tac::S_LABEL))
+                        .text_color(c(tac::INK, 1.))
+                }));
         }
         let open = cur.map(|f| f.path.clone());
         let sid = p.id.clone();
@@ -818,7 +829,7 @@ impl Render for TacticalFocus {
             title: dots(&p.title.to_uppercase(), 48),
             kicker: format!(
                 "{} · {} · {}",
-                p.codebase.to_uppercase(),
+                p.place().to_uppercase(),
                 p.provider.to_uppercase(),
                 p.model.to_uppercase()
             ),

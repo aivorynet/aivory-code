@@ -29,6 +29,9 @@ exceptions = [
     { allow = ["MPL-2.0"], crate = "cbindgen" },
     # hexf-parse (float literal parser of naga, wgpu on Linux) is public domain (CC0-1.0).
     { allow = ["CC0-1.0"], crate = "hexf-parse" },
+    # ksni (the tray icon on Linux, without GTK) is public domain. The owner approved it on
+    # 2026-12-23.
+    { allow = ["Unlicense"], crate = "ksni" },
 ]
 
 [bans]
@@ -54,6 +57,13 @@ ignore = [
     { id = "RUSTSEC-2026-0368", reason = "build dependency of sherpa-onnx-sys only" },
     { id = "RUSTSEC-2026-0369", reason = "build dependency of sherpa-onnx-sys only" },
     { id = "RUSTSEC-2026-0429", reason = "build dependency of sherpa-onnx-sys only" },
+    { id = "RUSTSEC-2026-0545", reason = "build dependency of sherpa-onnx-sys only" },
+    { id = "RUSTSEC-2026-0548", reason = "build dependency of sherpa-onnx-sys only" },
+    # curve25519-dalek 4.1.3 comes only from x25519-dalek. The advisory says that x25519-dalek is
+    # not affected, and the fault needs a nightly compiler. The other copy (iroh) is 5.1.0.
+    { id = "RUSTSEC-2026-0620", reason = "x25519-dalek only: not affected" },
+    # chrono has no maintainer since 2026 and no successor version. No vulnerability is known.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained; no known vulnerability, the change to jiff is on the roadmap" },
     # ttf-parser: the desktop app reads the bundled Plex outlines for rotated labels (vtext.rs);
     # GPUI (rustybuzz) uses the same crate. No vulnerability, only "unmaintained".
     { id = "RUSTSEC-2026-0192", reason = "font outlines of bundled fonts only; also used by GPUI" },

@@ -191,10 +191,10 @@ impl WarRoomScreen {
                     div()
                         .text_size(crate::ui::ts(crate::theme::T_SMALL))
                         .text_color(rgb(tk().ink_3))
-                        .child("No codebase yet. Start one agent in a repository, or add a repo."),
+                        .child("No repo yet. Start one agent in a repository, or add a repo."),
                 )
             })
-            .child(field("Codebase", cb_chips))
+            .child(field("Repo", cb_chips))
             .when(!parts.is_empty(), |d| d.child(field("Part", part_chips)))
             .child(field(
                 "Prompt",
@@ -229,7 +229,7 @@ impl WarRoomScreen {
                         .items_center()
                         .rounded(tk().r_button)
                         .bg(rgb(tk().primary))
-                        .text_color(rgb(tk().card))
+                        .text_color(rgb(crate::ui::on_primary()))
                         .font_weight(FontWeight::MEDIUM)
                         .cursor_pointer()
                         .when(busy, |d| d.opacity(0.6))
@@ -249,7 +249,7 @@ impl WarRoomScreen {
         };
         let prompt = input.read(cx).value().trim().to_string();
         let (Some(codebase), Some(provider)) = (ns.codebase.clone(), ns.provider.clone()) else {
-            ns.error = Some("Pick a codebase and a provider.".into());
+            ns.error = Some("Pick a repo and a provider.".into());
             cx.notify();
             return;
         };

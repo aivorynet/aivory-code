@@ -23,6 +23,7 @@ use crate::bridge_kit::*;
 use crate::bridge_screens::{big, row};
 use crate::compose::{self, Tools};
 use crate::compose_controls::{ControlStyle, Controls};
+use crate::fleet::Place as _;
 use crate::media::{self, MediaStyle};
 use crate::model::Model;
 use crate::session_console::{ConsoleEvent, ConsoleLook, SessionConsole};
@@ -185,7 +186,7 @@ impl BridgeFocus {
                 id: pane.id.clone(),
                 ask: ask.id.clone(),
                 option: None,
-                text: Some(text),
+                text: Some(self.tools.answer(text)),
             },
             _ => {
                 let prefs = self.controls.current(&pane);
@@ -696,9 +697,6 @@ impl Render for BridgeFocus {
             shown_ids.push(at);
         }
         let more = sessions.len() - shown_ids.len();
-        let first_hidden = (0..sessions.len())
-            .find(|i| !shown_ids.contains(i))
-            .map(|i| sessions[i].0.clone());
         let mut keys = area(282., 256., win_w - 16. - 282., 34.)
             .flex()
             .items_center()
@@ -721,13 +719,10 @@ impl Render for BridgeFocus {
             );
         }
         if more > 0 {
-            let hidden = first_hidden.clone().unwrap_or_default();
             tabs_row = tabs_row.child(
                 key("lf-more", &format!("+{more} more"), PU, false)
-                    .tooltip(crate::ui::tip("Open the next hidden session".to_string()))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(BridgeFocusEvent::Open(hidden.clone()));
-                    })),
+                    .tooltip(crate::ui::tip("All sessions (Ctrl K)"))
+                    .on_click(|_, _, cx| crate::roster::open(cx)),
             );
         }
         // Back lives in the header only (one Back per screen).
@@ -801,10 +796,22 @@ impl Render for BridgeFocus {
         if !p.model.is_empty() {
             meta.push_str(&format!(" · {}", p.model));
         }
-        meta.push_str(&format!(" · {}", p.codebase));
+        meta.push_str(&format!(" · {}", p.place()));
         if let Some(t) = turn_of(&p) {
             meta.push_str(&format!(" · turn {t:02}"));
         }
+
+        let controls = crate::actions::key_buttons(&self.model, &p, "lf-key", cx, |id, label| {
+            pill(id, PK, label)
+        });
+        let head = div()
+            .flex_none()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .child(th(meta).flex_1().min_w(px(120.)))
+            .children(controls);
 
         let ask_card = p.ask.as_ref().map(|ask| {
             let mut buttons = div().flex().flex_wrap().gap(px(8.));
@@ -995,10 +1002,10 @@ impl Render for BridgeFocus {
                             .text_color(rgb(TXT))
                             .child(p.title.clone()),
                     )
-                    .child(th(meta)),
+                    .child(head),
             );
         } else if body_h >= 320. {
-            left = left.child(div().flex_none().child(th(meta)));
+            left = left.child(head);
         }
         let left = left
             .child(
@@ -1104,7 +1111,8 @@ impl Render for BridgeFocus {
                 });
                 if let Some(f) = current {
                     let mut lines_box = scroll_box("lf-diff");
-                    for l in f.lines.iter().take(DIFF_LINES) {
+                    let key = format!("diff:{}", f.path);
+                    for l in f.lines.iter().take(crate::whole::cap(&key, DIFF_LINES, cx)) {
                         let (mark, c, bg) = match l.kind {
                             DiffLineKind::Added => ('+', PE, Some(0x1B1A3A)),
                             DiffLineKind::Removed => ('−', RS, Some(0x3A1B20)),
@@ -1130,6 +1138,10 @@ impl Render for BridgeFocus {
                                 .child(text),
                         );
                     }
+                    lines_box = lines_box.children(
+                        crate::whole::more(&key, DIFF_LINES, f.lines.len(), cx)
+                            .map(|d| d.px(px(8.)).text_color(rgb(PE))),
+                    );
                     right = right.child(lines_box);
                 } else {
                     // No change: the pane shows the last output of the session.

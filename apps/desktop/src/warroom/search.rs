@@ -13,8 +13,6 @@ use crate::ui;
 
 actions!(warroom, [ToggleSearch, CloseOverlay]);
 
-const MAX_RESULTS: usize = 12;
-
 /// Register the keys of the war room.
 pub(super) fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([
@@ -30,6 +28,7 @@ pub(super) struct Search {
     pub _events: Option<gpui::Subscription>,
     /// The picked hit: the arrow keys move it, Enter opens it.
     pub selected: usize,
+    pub scroll: gpui::ScrollHandle,
 }
 
 /// The hit after an arrow key: it stops at the first and the last hit.
@@ -56,7 +55,6 @@ pub(super) fn matches<'a>(sessions: &'a [Pane], query: &str) -> Vec<&'a Pane> {
         })
         .collect();
     found.sort_by_key(|s| (rank(s.state), std::cmp::Reverse(s.since)));
-    found.truncate(MAX_RESULTS);
     found
 }
 
@@ -88,7 +86,7 @@ impl WarRoomScreen {
             return input.clone();
         }
         let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Search sessions, codebases, parts, agents")
+            InputState::new(window, cx).placeholder("Search sessions, repos, parts, agents")
         });
         let events =
             cx.subscribe_in(
@@ -161,7 +159,14 @@ impl WarRoomScreen {
                 .as_ref()
                 .map(|w| matches(&w.sessions, &query).into_iter().cloned().collect())
                 .unwrap_or_default();
-            let mut list = div().flex().flex_col().gap(px(2.));
+            let mut list = div()
+                .id("search-hits")
+                .max_h(px(480.))
+                .overflow_y_scroll()
+                .track_scroll(&self.search.scroll)
+                .flex()
+                .flex_col()
+                .gap(px(2.));
             if results.is_empty() {
                 list = list.child(
                     div()
@@ -177,6 +182,7 @@ impl WarRoomScreen {
                 list = list.child(
                     div()
                         .id(("search-hit", i))
+                        .flex_none()
                         .h(px(40.))
                         .px(px(10.))
                         .flex()
@@ -271,7 +277,7 @@ mod tests {
     fn every_word_must_match_and_needs_you_comes_first() {
         let war = Demo::new().war_room;
         let all = matches(&war.sessions, "");
-        assert!(all.len() <= MAX_RESULTS);
+        assert_eq!(all.len(), war.sessions.len());
         assert_eq!(all[0].state, SessionState::NeedsYou);
         let hits = matches(&war.sessions, "billing PAYMENT");
         assert!(!hits.is_empty());

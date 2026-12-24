@@ -141,6 +141,7 @@ mod tests {
             max_per_codebase: 4,
             start_queued: true,
             order: QueueOrder::Priority,
+            continue_after_limit: false,
         }
     }
 
@@ -275,6 +276,7 @@ mod tests {
         let queue = [task("t1", "web"), task("t2", "api")];
         let ap = Autopilot {
             order: QueueOrder::OldestFirst,
+            continue_after_limit: false,
             ..rules()
         };
         assert_eq!(plan(&ap, &[], &queue, NOW), vec![start("t1"), start("t2")]);
@@ -286,6 +288,7 @@ mod tests {
             max_running: 4,
             max_per_codebase: 16,
             order: QueueOrder::OldestFirst,
+            continue_after_limit: false,
             ..rules()
         };
         let panes = [
@@ -313,6 +316,7 @@ mod tests {
         let ap = Autopilot {
             max_per_codebase: 2,
             order: QueueOrder::OldestFirst,
+            continue_after_limit: false,
             ..rules()
         };
         let panes = [
@@ -338,6 +342,7 @@ mod tests {
             max_running: 3,
             max_per_codebase: 2,
             order: QueueOrder::OldestFirst,
+            continue_after_limit: false,
             ..rules()
         };
         let queue = [
@@ -544,11 +549,13 @@ mod tests {
         let ap = Autopilot {
             max_running: 1,
             order: QueueOrder::Priority,
+            continue_after_limit: false,
             ..rules()
         };
         assert_eq!(plan(&ap, &[], &queue, NOW), vec![start("new-urgent")]);
         let ap = Autopilot {
             order: QueueOrder::OldestFirst,
+            continue_after_limit: false,
             ..ap
         };
         assert_eq!(plan(&ap, &[], &queue, NOW), vec![start("old-low")]);

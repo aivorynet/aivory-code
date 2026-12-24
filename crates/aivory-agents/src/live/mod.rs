@@ -110,6 +110,9 @@ pub enum RunEvent {
         context_pct: u8,
         tokens: u64,
     },
+    /// The turn stopped at a usage limit of the provider. `TurnEnded` follows. `resets_at`
+    /// (Unix ms) is `None` when the CLI does not tell the time.
+    Limit { resets_at: Option<i64> },
     /// The process exited. This is the last event. `None` means that a signal ended it.
     Exited { code: Option<i32> },
     /// The run broke: the process exited with an error that nobody asked for. `Exited` follows.

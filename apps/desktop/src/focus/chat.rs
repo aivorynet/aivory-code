@@ -1,7 +1,6 @@
 //! The center of the Focus view: the header of the session, its plan, the transcript with a
 //! turn number on every tool row, the ask card with all answers, and the full composer.
 
-use aivory_protocol::rpc::{SessionRef, method};
 use aivory_protocol::{Ask, AskKind, Pane, SessionState};
 use gpui::prelude::*;
 use gpui::{
@@ -160,21 +159,6 @@ impl FocusScreen {
 
     fn chat_head(&self, pane: &Pane, cx: &mut Context<Self>) -> Div {
         let needs = matches!(pane.state, SessionState::NeedsYou | SessionState::Error);
-        let ibtn = |id: &'static str, icon: &'static str, size: f32, tip: &'static str| {
-            div()
-                .id(id)
-                .flex_none()
-                .size(ui::sw(30.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(rgb(tk().track))
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(tk().track_2)))
-                .tooltip(ui::tip(tip))
-                .child(ui::icon(icon, size, rgb(tk().ink)))
-        };
         let branch = self
             .war(cx)
             .and_then(|w| w.codebase(&pane.codebase))
@@ -188,9 +172,21 @@ impl FocusScreen {
             meta.push_str(&format!(" · {branch}"));
         }
         meta.push_str(&format!(" · ctx {}% · ${:.2}", pane.context_pct, pane.cost));
-        let session = SessionRef {
-            id: pane.id.clone(),
-        };
+        let pane_keys = crate::actions::key_buttons(&self.model, pane, "focus", cx, |id, label| {
+            div()
+                .id(SharedString::from(id))
+                .flex_none()
+                .h(ui::sw(24.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .rounded_full()
+                .text_size(ui::ts(T_CAPTION))
+                .text_color(rgb(tk().ink_2))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(tk().track)).text_color(rgb(tk().ink)))
+                .child(label.to_string())
+        });
         div()
             .flex_none()
             .px(px(18.))
@@ -220,26 +216,7 @@ impl FocusScreen {
                             .child(state_label(pane.state)),
                     )
                     .child(div().flex_1())
-                    .when(pane.controlled, |d| {
-                        let (pause, stop) = (session.clone(), session.clone());
-                        d.child(
-                            ibtn("focus-pause", "icons/pause.svg", 14., "Pause the session")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.model
-                                        .read(cx)
-                                        .send::<method::SessionPause>(pause.clone(), cx)
-                                })),
-                        )
-                        .child(
-                            ibtn("focus-stop", "icons/stop.svg", 12., "Stop the session").on_click(
-                                cx.listener(move |this, _, _, cx| {
-                                    this.model
-                                        .read(cx)
-                                        .send::<method::SessionStop>(stop.clone(), cx)
-                                }),
-                            ),
-                        )
-                    }),
+                    .children(pane_keys),
             )
             .child(
                 div()

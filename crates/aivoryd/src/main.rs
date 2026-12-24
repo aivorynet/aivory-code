@@ -91,6 +91,10 @@ enum Command {
         /// the LAN. Can run next to --remote and --demo
         #[arg(long)]
         iroh: bool,
+        /// Listen for --iroh on this IPv4 address only, for example the address of a cable
+        /// between two computers: 169.254.10.1:47420
+        #[arg(long, requires = "iroh", value_name = "ADDRESS:PORT")]
+        bind: Option<std::net::SocketAddr>,
         /// Relay for --iroh: a URL (setting remote.relay), `default` for the iroh relays, or
         /// `none` for direct paths only
         #[arg(long, env = "AIVORY_RELAY", value_name = "URL")]
@@ -146,6 +150,55 @@ enum Command {
         #[arg(long, default_value = Endpoint::DEFAULT_NAME)]
         endpoint: String,
     },
+    /// Run a command of this project on another paired computer, or here when none is free.
+    /// The project folder goes along as it is now. Example: aivoryd run -- cargo test
+    Run {
+        /// The computer: `auto`, `local`, its name, or its node id
+        #[arg(long, default_value = "auto", value_name = "COMPUTER")]
+        on: String,
+        /// A result file to bring back (repeatable): a path or glob in the project
+        #[arg(long, value_name = "PATH")]
+        out: Vec<String>,
+        /// The project folder (default: this folder)
+        #[arg(long = "in", value_name = "DIR")]
+        folder: Option<PathBuf>,
+        /// One line for the shell of the other computer, in place of a program with arguments
+        #[arg(long, value_name = "LINE", conflicts_with = "command")]
+        shell: Option<String>,
+        /// Run it in a container with this image (Docker or Podman there)
+        #[arg(long, value_name = "IMAGE", conflicts_with = "wsl")]
+        image: Option<String>,
+        /// Run it in the Linux (WSL) of a Windows computer; name a distribution, or none
+        #[arg(long, value_name = "DISTRO", num_args = 0..=1, require_equals = true, default_missing_value = "")]
+        wsl: Option<String>,
+        /// An environment variable for the command (repeatable)
+        #[arg(long, value_name = "NAME=VALUE")]
+        env: Vec<String>,
+        /// Stop the command after this number of seconds
+        #[arg(long, default_value_t = 0, value_name = "SECONDS")]
+        timeout: u64,
+        /// Send this file too, although it can hold a secret (repeatable)
+        #[arg(long, value_name = "PATH")]
+        with: Vec<String>,
+        /// Send a large project over the relay too
+        #[arg(long)]
+        relay: bool,
+        /// Do not wait for the end
+        #[arg(long)]
+        detach: bool,
+        #[arg(long, default_value = Endpoint::DEFAULT_NAME)]
+        endpoint: String,
+        /// The program and its arguments, after `--`
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<String>,
+    },
+    /// The jobs of `aivoryd run`: list, log, stop, forget
+    Jobs {
+        #[command(subcommand)]
+        action: Option<JobsCommand>,
+        #[arg(long, default_value = Endpoint::DEFAULT_NAME)]
+        endpoint: String,
+    },
     /// Write or print the part map of a repository (.aivory/map.toml)
     Map {
         #[command(subcommand)]
@@ -188,6 +241,24 @@ enum PeersCommand {
     Check { id: String },
     /// Forget a paired machine on this side
     Remove { id: String },
+    /// Set what a paired machine may do on this one
+    Right {
+        id: String,
+        /// `nothing`, `sessions` (agent sessions) or `commands` (sessions and commands)
+        right: String,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum JobsCommand {
+    /// List the jobs, newest first
+    List,
+    /// Print the log of a job, and follow it to the end
+    Log { id: String },
+    /// Stop a job
+    Stop { id: String },
+    /// Remove a job that is over from the list
+    Forget { id: String },
 }
 
 #[derive(Subcommand, Debug)]
@@ -265,8 +336,62 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             PeersCommand::List => ("peers/list", json!({})),
             PeersCommand::Check { id } => ("peers/check", json!({ "id": id })),
             PeersCommand::Remove { id } => ("peers/remove", json!({ "id": id })),
+            PeersCommand::Right { id, right } => {
+                ("peers/right", json!({ "id": id, "right": right }))
+            }
         };
         return call(method, Some(&params.to_string()), endpoint);
+    }
+    if let Command::Run {
+        on,
+        out,
+        folder,
+        shell,
+        image,
+        wsl,
+        env,
+        timeout,
+        with,
+        relay,
+        detach,
+        endpoint,
+        command,
+    } = &cli.command
+    {
+        let here = std::env::current_dir().map_err(|e| e.to_string())?;
+        let folder = folder
+            .as_ref()
+            .map_or_else(|| here.clone(), |f| here.join(f));
+        let params = aivory_protocol::work::WorkStartParams {
+            folder: folder.to_string_lossy().into_owned(),
+            command: command.clone(),
+            shell: shell.clone(),
+            node: Some(on.clone()),
+            within: match (image, wsl.as_deref()) {
+                (Some(image), _) => Some(format!("image:{image}")),
+                (None, Some("")) => Some("wsl".into()),
+                (None, Some(distro)) => Some(format!("wsl:{distro}")),
+                (None, None) => None,
+            },
+            out: out.clone(),
+            env: env.clone(),
+            timeout_secs: *timeout,
+            allow: with.clone(),
+            relay_ok: *relay,
+            session: None,
+        };
+        let endpoint = Endpoint::new(endpoint).map_err(|e| e.to_string())?;
+        return aivoryd::work::cli::run(&endpoint, &params, *detach);
+    }
+    if let Command::Jobs { action, endpoint } = &cli.command {
+        use aivoryd::work::cli;
+        let endpoint = Endpoint::new(endpoint).map_err(|e| e.to_string())?;
+        return match action {
+            None | Some(JobsCommand::List) => cli::list(&endpoint),
+            Some(JobsCommand::Log { id }) => cli::follow(&endpoint, id, 0),
+            Some(JobsCommand::Stop { id }) => cli::tell(&endpoint, "work/stop", id),
+            Some(JobsCommand::Forget { id }) => cli::tell(&endpoint, "work/forget", id),
+        };
     }
     if let Command::Map { action } = &cli.command {
         return map(action);
@@ -364,6 +489,16 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             .with_files(Arc::clone(files)),
         _ => daemon,
     };
+    let work = mesh.as_ref().map(|mesh| {
+        let root = data_dir
+            .clone()
+            .unwrap_or_else(|| std::env::temp_dir().join("aivory-work"));
+        aivoryd::work::Work::new(root, Arc::clone(mesh))
+    });
+    let daemon = match &work {
+        Some(work) => daemon.with_work(Arc::clone(work)),
+        None => daemon,
+    };
     match cli.command {
         Command::List {
             provider,
@@ -434,6 +569,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             demo,
             remote,
             iroh,
+            bind,
             relay,
             push_url,
             ..
@@ -454,6 +590,9 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             let host = mesh.as_ref().map(|mesh| {
                 let host = aivoryd::mesh_host::DaemonHost::new(&daemon);
                 mesh.set_host(Arc::clone(&host) as Arc<dyn aivoryd::mesh::MeshHost>);
+                if let Some(live) = daemon.live_backend() {
+                    live.set_elsewhere(Arc::new(aivoryd::mesh_host::Away(Arc::clone(mesh))));
+                }
                 host
             });
             // A process that `daemon/restart` started waits for the old one to let go.
@@ -474,7 +613,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                                 .or_else(|| aivoryd::live::saved_relay(store.as_deref()))
                                 .as_deref(),
                         ),
-                        bind: None,
+                        bind,
                         mesh: mesh.clone(),
                     };
                     let link =
@@ -483,6 +622,9 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                     eprintln!("aivoryd iroh link on node {}", link.node_id());
                     if let Some(files) = &files {
                         files.start();
+                    }
+                    if let Some(work) = &work {
+                        work.start();
                     }
                     if let (Some(host), Some(handle)) =
                         (&host, mesh.as_ref().and_then(|m| m.runtime()))
@@ -511,13 +653,20 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 Server::bind(Arc::clone(&daemon), endpoint.clone())
             })
             .map_err(|e| format!("cannot listen on {}: {e}", endpoint.address()))?;
+            if let Some(live) = daemon.live_backend() {
+                live.take_over();
+            }
             eprintln!(
                 "aivoryd {} listening on {}{}",
                 env!("CARGO_PKG_VERSION"),
                 endpoint.address(),
                 if demo { " (demo data)" } else { "" }
             );
-            server.run().map_err(|e| e.to_string())?;
+            let served = server.run().map_err(|e| e.to_string());
+            if let Some(work) = &work {
+                work.close();
+            }
+            served?;
             if restart.is_restart_requested() {
                 // Let the response of `daemon/restart` reach the client, then hand over.
                 std::thread::sleep(std::time::Duration::from_millis(300));
@@ -528,6 +677,8 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         }
         Command::Call { .. }
         | Command::Peers { .. }
+        | Command::Run { .. }
+        | Command::Jobs { .. }
         | Command::Fire { .. }
         | Command::Map { .. }
         | Command::Push { .. }
@@ -617,7 +768,7 @@ fn fire(id: &str, due: Option<i64>, endpoint: &str) -> Result<ExitCode, String> 
     if !up(&ep) {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let mut cmd = std::process::Command::new(exe);
-        cmd.args(["serve", "--endpoint", endpoint])
+        cmd.args(aivoryd::autostart::serve_args(endpoint))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());

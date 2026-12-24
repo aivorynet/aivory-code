@@ -162,6 +162,8 @@ struct NewTask {
     codebase: Option<String>,
     part: Option<String>,
     playbook: Option<Playbook>,
+    /// The computer: `None` this one, `auto`, or a node id.
+    node: Option<String>,
     error: Option<String>,
     busy: bool,
     _events: Vec<Subscription>,
@@ -405,8 +407,23 @@ impl TasksScreen {
             composer: self.composer_for(provider),
             task: Some(task.id.clone()),
             attachments: Vec::new(),
-            node: None,
+            node: task.node.clone(),
         }
+    }
+
+    /// Pick the computer of a planned task.
+    fn set_node(&mut self, id: String, node: Option<String>, cx: &mut Context<Self>) {
+        let params = TaskUpdateParams {
+            id,
+            node: Some(node.unwrap_or_else(|| "local".into())),
+            ..TaskUpdateParams::default()
+        };
+        let call = self.model.read(cx).call::<method::TasksUpdate>(params, cx);
+        cx.spawn(async move |this, cx| {
+            let result = call.await.map(|_| ());
+            let _ = this.update(cx, |this, cx| this.acted(result, cx));
+        })
+        .detach();
     }
 
     /// End of a start, add or hand-off call: show a failure, load the list again.
@@ -641,7 +658,7 @@ impl TasksScreen {
             prompt.clone_from(&title);
         }
         let Some(codebase) = self.new_task.codebase.clone() else {
-            self.new_task.error = Some("Pick a codebase.".into());
+            self.new_task.error = Some("Pick a repo.".into());
             cx.notify();
             return;
         };
@@ -661,6 +678,7 @@ impl TasksScreen {
             mode: None,
             priority: None,
             composer: Some(self.composer_for(&self.default_provider())),
+            node: self.new_task.node.clone(),
         };
         self.new_task.busy = true;
         self.new_task.error = None;
@@ -760,7 +778,7 @@ impl TasksScreen {
         } else if cron.is_empty() {
             Some("Add a cron expression.")
         } else if self.sched.codebase.is_none() {
-            Some("Pick a codebase.")
+            Some("Pick a repo.")
         } else {
             None
         };
@@ -1043,7 +1061,7 @@ impl TasksScreen {
                     )
                     .into_any_element(),
             ))
-            .child(field("Codebase", cb_chips.into_any_element()))
+            .child(field("Repo", cb_chips.into_any_element()))
             .child(field(
                 "Prompt",
                 boxed()
@@ -1076,7 +1094,7 @@ impl TasksScreen {
         cx: &mut Context<Self>,
     ) -> Div {
         let mut chip_row = div().flex().flex_wrap().gap(px(6.));
-        let all = std::iter::once((SharedString::from("All codebases"), None)).chain(
+        let all = std::iter::once((SharedString::from("All repos"), None)).chain(
             chips
                 .iter()
                 .map(|c| (SharedString::from(c.clone()), Some(c.clone()))),
@@ -1186,7 +1204,20 @@ impl TasksScreen {
             nt.part = parts.first().cloned();
         }
         let playbook = nt.playbook.unwrap_or(Playbook::Feature);
+        let places = crate::fleet::places(self.model.read(cx));
         let nt = &self.new_task;
+        let mut place_chips = div().flex().flex_wrap().gap(px(6.));
+        for (ix, (node, name)) in places.iter().enumerate() {
+            let value = node.clone();
+            place_chips = place_chips.child(
+                option_chip(("nt-place", ix), name.clone(), nt.node == *node).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.new_task.node = value.clone();
+                        cx.notify();
+                    }),
+                ),
+            );
+        }
 
         let mut cb_chips = div().flex().flex_wrap().gap(px(6.));
         for (ix, (id, _)) in codebases.iter().enumerate() {
@@ -1261,7 +1292,7 @@ impl TasksScreen {
                 .when(busy, |d| d.opacity(0.6))
                 .when(primary, |d| {
                     d.bg(rgb(tk().primary))
-                        .text_color(rgb(tk().card))
+                        .text_color(rgb(crate::ui::on_primary()))
                         .hover(|s| s.bg(rgb(tk().primary_hover)))
                 })
                 .when(!primary, |d| {
@@ -1278,7 +1309,7 @@ impl TasksScreen {
                     div()
                         .text_size(crate::ui::ts(crate::theme::T_CAPTION))
                         .text_color(rgb(tk().ink_3))
-                        .child("No codebase yet. Start one agent in a repository, or add a repo."),
+                        .child("No repo yet. Start one agent in a repository, or add a repo."),
                 )
             })
             .child(field(
@@ -1290,7 +1321,7 @@ impl TasksScreen {
                     .child(title)
                     .into_any_element(),
             ))
-            .child(field("Codebase", cb_chips.into_any_element()))
+            .child(field("Repo", cb_chips.into_any_element()))
             .when(!parts.is_empty(), |d| {
                 d.child(field("Part", part_chips.into_any_element()))
             })
@@ -1317,6 +1348,9 @@ impl TasksScreen {
                     .child(prompt)
                     .into_any_element(),
             ))
+            .when(places.len() > 1, |d| {
+                d.child(field("Run on", place_chips.into_any_element()))
+            })
             .when_some(nt.error.clone(), |d, e| {
                 d.child(
                     div()
@@ -1464,6 +1498,7 @@ impl TasksScreen {
 
     fn card(&self, task: &Task, on: bool, cx: &mut Context<Self>) -> AnyElement {
         let id = task.id.clone();
+        let there = crate::fleet::node_name(self.model.read(cx), task.node.as_deref());
         let hot = task.waiting_for.is_some();
         let mut bar = div().flex().gap(px(4.));
         for seg in segments(task) {
@@ -1534,7 +1569,10 @@ impl TasksScreen {
                 div()
                     .text_size(crate::ui::ts(crate::theme::T_CAPTION))
                     .text_color(rgb(tk().ink_3))
-                    .child(format!("{} / {}", task.codebase, task.part)),
+                    .child(match &there {
+                        Some(name) => format!("{} / {} · on {name}", task.codebase, task.part),
+                        None => format!("{} / {}", task.codebase, task.part),
+                    }),
             )
             .when_some(task.waiting_for, |d, ask| {
                 d.child(
@@ -1560,6 +1598,40 @@ impl TasksScreen {
                     .text_color(rgb(tk().ink_2))
                     .child(circles)
                     .child(agents_text(task.agents.len())),
+            )
+            .into_any_element()
+    }
+
+    /// The empty board says what a task is.
+    fn no_tasks(cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(12.))
+            .child(
+                div()
+                    .text_size(crate::ui::ts(crate::theme::T_TITLE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("No tasks yet"),
+            )
+            .child(
+                div()
+                    .max_w(px(460.))
+                    .text_center()
+                    .line_height(relative(1.5))
+                    .text_color(rgb(tk().ink_3))
+                    .child(
+                        "A task is work for an agent. Start it now, or queue it: the autopilot \
+                         starts queued tasks when a session ends. The board shows which task \
+                         works, waits for you, or needs a review.",
+                    ),
+            )
+            .child(
+                ui::dark_button("no-tasks-new", "New session")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_new_task(window, cx))),
             )
             .into_any_element()
     }
@@ -1608,6 +1680,14 @@ impl TasksScreen {
             Some(_) => format!("started {started}"),
             None => started,
         };
+        let there = crate::fleet::node_name(model, task.node.as_deref())
+            .map(|n| format!(" · on {n}"))
+            .unwrap_or_default();
+        // A planned task can still change its computer.
+        let mut places = crate::fleet::places(model);
+        if places.len() < 2 || task.column != TaskColumn::Planned {
+            places.clear();
+        }
         let primary = Primary::of(task.column);
         let has_session = !task.sessions.is_empty();
         let primary_enabled = match primary {
@@ -1802,7 +1882,7 @@ impl TasksScreen {
                 .when(primary, |d| {
                     d.bg(rgb(tk().primary))
                         .border_color(rgb(tk().primary))
-                        .text_color(rgb(tk().card))
+                        .text_color(rgb(crate::ui::on_primary()))
                         .font_weight(FontWeight::MEDIUM)
                         .when(enabled, |d| d.hover(|s| s.bg(rgb(tk().primary_hover))))
                 })
@@ -1920,7 +2000,7 @@ impl TasksScreen {
                             .text_size(crate::ui::ts(crate::theme::T_CAPTION))
                             .text_color(rgb(tk().ink_3))
                             .child(format!(
-                                "{} / {} · {started} · ${:.2}",
+                                "{} / {}{there} · {started} · ${:.2}",
                                 task.codebase, task.part, task.cost
                             )),
                     ),
@@ -1936,6 +2016,19 @@ impl TasksScreen {
                     .line_height(relative(1.55))
                     .child(task.prompt.clone()),
             )
+            .when(!places.is_empty(), |d| {
+                let mut row = div().flex().flex_wrap().gap(px(6.));
+                for (ix, (node, name)) in places.into_iter().enumerate() {
+                    let id = task.id.clone();
+                    let on = task.node == node;
+                    row = row.child(option_chip(("task-place", ix), name, on).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.set_node(id.clone(), node.clone(), cx)
+                        }),
+                    ));
+                }
+                d.child(section("Run on", row))
+            })
             .child(section("Playbook", stepper))
             .child(section("Sessions", sessions))
             .child(section("Gates", gates))
@@ -2000,7 +2093,11 @@ impl Render for TasksScreen {
         let shown = visible(&tasks, self.filter.as_deref());
         let selected = resolve_selection(&tasks, self.filter.as_deref(), self.selected.as_deref());
         let narrow = width < NARROW;
-        let board = self.board(&shown, selected.as_deref(), narrow, cx);
+        let board = if tasks.is_empty() {
+            Self::no_tasks(cx)
+        } else {
+            self.board(&shown, selected.as_deref(), narrow, cx)
+        };
         let panel = match selected
             .as_deref()
             .and_then(|id| tasks.iter().find(|t| t.id == id))
@@ -2309,7 +2406,7 @@ where
 /// The scheduler of the operating system that holds the entry.
 fn os_entry_text(entry: &OsEntry) -> String {
     match entry.scheduler.as_str() {
-        "none" => "none (the daemon fires it)".to_string(),
+        "none" => "none (AIVory Code starts it)".to_string(),
         name => name.to_string(),
     }
 }

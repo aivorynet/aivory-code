@@ -312,7 +312,7 @@ impl Render for TacticalLens {
                 kicker: "NO CODEBASE YET".into(),
                 stats: Vec::new(),
                 menu: vec![back],
-                body: entry("No codebase yet.").into_any_element(),
+                body: entry("No repo yet.").into_any_element(),
             });
         };
         self.ensure(&codebase, cx);
@@ -500,7 +500,7 @@ impl Render for TacticalLens {
                             );
                         }
                         if parts.is_empty() {
-                            list = list.child(entry("No parts in this codebase."));
+                            list = list.child(entry("No parts in this repo."));
                         }
                     }
                     Some(name) => {
@@ -634,7 +634,9 @@ impl Render for TacticalLens {
                 match self.deep {
                     Deep::Code => {
                         let mut body = scroll_box("tl-code-body");
-                        for (k, line) in f.text.lines().take(CODE_LINES).enumerate() {
+                        let key = format!("code:{}", f.path);
+                        let shown = crate::whole::cap(&key, CODE_LINES, cx);
+                        for (k, line) in f.text.lines().take(shown).enumerate() {
                             body = body.child(
                                 div()
                                     .flex_none()
@@ -659,6 +661,10 @@ impl Render for TacticalLens {
                                     ),
                             );
                         }
+                        body = body.children(
+                            crate::whole::more(&key, CODE_LINES, f.text.lines().count(), cx)
+                                .map(|d| d.text_color(c(tac::INK, 1.))),
+                        );
                         right = right.child(body);
                     }
                     Deep::Functions => {

@@ -19,6 +19,7 @@ use crate::actions::{Action, act};
 use crate::compose::{self, Tools};
 use crate::compose_controls::{ControlStyle, Controls};
 use crate::console::display::{DKind, DLine, last};
+use crate::fleet::Place as _;
 use crate::media::{self, MediaStyle};
 use crate::model::Model;
 use crate::session_console::{ConsoleEvent, ConsoleLook, SessionConsole};
@@ -202,7 +203,7 @@ impl IrixFocus {
                 id: pane.id.clone(),
                 ask: ask.id.clone(),
                 option: None,
-                text: Some(text),
+                text: Some(self.tools.answer(text)),
             },
             _ => {
                 let prefs = self.controls.current(&pane);
@@ -401,7 +402,7 @@ impl Render for IrixFocus {
         if !p.model.is_empty() {
             meta.push_str(&format!(" · {}", p.model));
         }
-        meta.push_str(&format!(" · {}", p.codebase));
+        meta.push_str(&format!(" · {}", p.place()));
         if let Some(t) = turn_of(&p) {
             meta.push_str(&format!(" · turn {t:02}"));
         }
@@ -501,7 +502,10 @@ impl Render for IrixFocus {
                 })),
             );
         }
-        keys = keys.child(div().flex_1()).child(
+        let controls = crate::actions::key_buttons(&self.model, &p, "if-key", cx, |id, label| {
+            push(id, label, false)
+        });
+        keys = keys.child(div().flex_1()).children(controls).child(
             push("if-back", "Back", false)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(IrixFocusEvent::Back))),
         );
@@ -779,7 +783,8 @@ impl Render for IrixFocus {
                                 )),
                         );
                         let mut body = div().p(px(10.)).flex().flex_col();
-                        for l in f.lines.iter().take(DIFF_LINES) {
+                        let key = format!("diff:{}", f.path);
+                        for l in f.lines.iter().take(crate::whole::cap(&key, DIFF_LINES, cx)) {
                             let (mark, c) = match l.kind {
                                 DiffLineKind::Added => ('+', 0x6FD36F),
                                 DiffLineKind::Removed => ('−', 0xFF7B72),
@@ -802,6 +807,10 @@ impl Render for IrixFocus {
                                     .child(text),
                             );
                         }
+                        body = body
+                            .children(crate::whole::more(&key, DIFF_LINES, f.lines.len(), cx).map(
+                                |d| d.text_size(ui::ts(S_LABEL)).text_color(rgb(SCREEN_TEXT)),
+                            ));
                         col = col.child(
                             screen(div().size_full().child(scroll_area(
                                 "if-diff",

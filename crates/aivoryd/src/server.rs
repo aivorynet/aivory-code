@@ -2,6 +2,7 @@ use std::io::{self, BufRead, Read, Write};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::thread;
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -11,6 +12,9 @@ use crate::rpc::Daemon;
 
 /// Longest accepted request line. A longer line closes the connection.
 const MAX_LINE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Errors of the accept in a row that end the daemon.
+const MAX_ACCEPT_ERRORS: u32 = 200;
 
 /// The accept loop. One thread per connection.
 #[derive(Debug)]
@@ -37,11 +41,23 @@ impl Server {
 
     /// Serve until a client calls `daemon/shutdown`.
     pub fn run(mut self) -> io::Result<()> {
+        let mut failed = 0;
         loop {
-            let conn = self.listener.accept()?;
+            let conn = self.listener.accept();
             if self.daemon.is_shutdown_requested() {
                 return Ok(());
             }
+            // A client that leaves at once fails the accept. It must not end the daemon.
+            let conn = match conn {
+                Ok(conn) => conn,
+                Err(e) if failed >= MAX_ACCEPT_ERRORS => return Err(e),
+                Err(_) => {
+                    failed += 1;
+                    thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
+            };
+            failed = 0;
             let daemon = Arc::clone(&self.daemon);
             let endpoint = self.endpoint.clone();
             thread::spawn(move || {

@@ -26,3 +26,9 @@ agent could try to steer others.
 ## Consequences
 - Some tools (for example, global package installs) need an explicit policy.
 - The audit log records each permission decision with the device and the human.
+
+## Amended 2026-12-23
+- A command of a paired machine (ADR 0026) has the rights of the user account. It has no sandbox yet.
+  The right is off for each new peer, and only a human on the machine that runs it, or on a phone
+  paired with it, can give it.
+- Files with the name of a secret do not leave the machine without `--with`.

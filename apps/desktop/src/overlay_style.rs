@@ -118,7 +118,7 @@ pub fn style() -> OverlayStyle {
         Look::Neon => OverlayStyle {
             scrim: 0x05060CF0,
             panel: 0x070A18,
-            edge: Some(0x00E0F0B0),
+            edge: Some(0x01E0F0B0),
             radius: 0.,
             frame: None,
             title_bar: None,
@@ -127,7 +127,7 @@ pub fn style() -> OverlayStyle {
             bright: 0xE9EEFF,
             muted: 0x8C96BC,
             field: 0x05060C,
-            field_edge: Some(0x00E0F055),
+            field_edge: Some(0x01E0F055),
             field_radius: 0.,
             sel_bg: 0x141400,
             sel_edge: 0xF3E600,
@@ -330,6 +330,7 @@ pub fn fonts() -> (&'static str, &'static str, &'static str) {
     }
 }
 
+/// A value up to 0xFFFFFF has no alpha byte. So a color with alpha needs a red part above 0.
 pub fn color(v: u32) -> Rgba {
     if v > 0xFFFFFF { rgba(v) } else { rgb(v) }
 }
@@ -435,6 +436,10 @@ pub fn button(row: Stateful<Div>, primary: bool) -> Stateful<Div> {
     if primary {
         base.bg(color(st.primary))
             .text_color(color(st.primary_text))
+            // The primary color of Navigator is the panel color: an edge shows the key.
+            .when(st.primary == st.panel, |d| {
+                d.border_2().border_color(color(st.sel_edge))
+            })
     } else {
         base.border_1()
             .border_color(edge(&st))

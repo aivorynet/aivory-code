@@ -1,7 +1,7 @@
 # ADR 0023 — A slim background service, and displays on every device
 
-Status: Proposed, 2026-11-03. The owner chose the direction (answers below); the text needs
-the owner's OK. Builds start after the look builds of `docs/design/looks/`.
+Status: Accepted, 2026-12-23, with one change: section 2 (the tray) is a part of the desktop
+app, not a separate program. Proposed 2026-11-03.
 
 ## Context
 Today the desktop app is the product. `aivoryd` reads the native session stores, runs the agent
@@ -32,6 +32,15 @@ The owner wants (2026-11-03):
 - Closing a display never stops the service.
 
 ### 2. A tray companion
+Changed on 2026-12-23. The tray is in the desktop app (`apps/desktop/src/tray.rs`):
+- The app keeps its model, tray and notifications when its window is closed. A second program
+  would hold the same feed twice and need its own package entry in each store.
+- "Start with the system" starts `aivoryd` and the app with `--background` (no window).
+- The close button keeps the app in the tray (setting `app.closeToTray`). Quit in the tray ends
+  the app; `aivoryd` and the agents go on.
+- Linux without a tray host: the close button ends the app.
+
+The first proposal:
 - A small binary `aivory-tray` (Rust, MIT/Apache crates only) beside `aivoryd`. It holds no
   state; it is a client of the service.
 - The icon shows the state: idle, working, waits for you, error.

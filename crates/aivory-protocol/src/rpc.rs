@@ -506,6 +506,25 @@ pub struct AutopilotPatch {
     pub start_queued: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order: Option<QueueOrder>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continue_after_limit: Option<bool>,
+}
+
+/// Params of `session/continueAtReset`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ContinueAtResetParams {
+    pub id: String,
+    /// `false` takes the plan back.
+    pub on: bool,
+}
+
+/// The sessions that worked under the daemon when it ended without a stop, for example at a
+/// restart of the computer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Interrupted {
+    pub ids: Vec<String>,
 }
 
 impl Autopilot {
@@ -528,6 +547,9 @@ impl Autopilot {
         }
         if let Some(v) = p.order {
             self.order = v;
+        }
+        if let Some(v) = p.continue_after_limit {
+            self.continue_after_limit = v;
         }
         self.clamp();
     }
@@ -598,6 +620,10 @@ pub struct TaskCreateParams {
     /// `mode`. Default: the provider defaults of Settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub composer: Option<ComposerPrefs>,
+    /// Where the session of the task runs: `auto` (the best free computer), or a node id. Missing:
+    /// this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
 }
 
 /// Start the first session of a planned task now.
@@ -614,6 +640,9 @@ pub struct TaskStartParams {
 #[serde(rename_all = "camelCase")]
 pub struct TaskUpdateParams {
     pub id: String,
+    /// The computer of a planned task: `local`, `auto`, or a node id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub column: Option<TaskColumn>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -694,6 +723,14 @@ methods! {
     /// Stop the session and keep it resumable.
     SessionPark = "session/park", SessionRef => Ack;
     SessionResume = "session/resume", SessionRef => Ack;
+    /// Continue a session that stopped at a usage limit when the limit ends, or take that plan
+    /// back. A session without a limit: `INVALID_STATE`.
+    SessionContinueAtReset = "session/continueAtReset", ContinueAtResetParams => Ack;
+    /// The sessions that a restart stopped in the middle of a turn. A resumed session leaves
+    /// the list.
+    SessionInterrupted = "session/interrupted", Empty => Interrupted;
+    /// Empty that list: the user saw it.
+    SessionInterruptedClear = "session/interruptedClear", Empty => Ack;
     SessionNew = "session/new", NewSessionParams => Created;
     /// Start a session from one line of work, or queue it. See [`DispatchParams`] for the rule.
     SessionDispatch = "session/dispatch", DispatchParams => Dispatched;
@@ -782,6 +819,16 @@ methods! {
     /// Ping one peer now and show its path (direct or relay) and the round-trip time.
     PeersCheck = "peers/check", crate::mesh::PeerRef => crate::mesh::Peer;
     PeersRemove = "peers/remove", crate::mesh::PeerRef => Ack;
+    /// Set what a paired machine may do on this machine.
+    PeersRight = "peers/right", crate::work::PeerRightParams => crate::mesh::Peer;
+    /// Run a command of a project on another machine.
+    WorkStart = "work/start", crate::work::WorkStartParams => crate::work::WorkJob;
+    WorkList = "work/list", Empty => crate::work::WorkList;
+    WorkGet = "work/get", crate::work::WorkRef => crate::work::WorkJob;
+    WorkLog = "work/log", crate::work::WorkLogParams => crate::work::WorkLog;
+    WorkStop = "work/stop", crate::work::WorkRef => crate::work::WorkJob;
+    /// Remove a job that is over from the list.
+    WorkForget = "work/forget", crate::work::WorkRef => Ack;
     /// Run one method on a peer (see `crate::mesh::PEER_METHODS`). The result is the result of
     /// the peer.
     PeersCall = "peers/call", crate::mesh::PeerCallParams => Value;

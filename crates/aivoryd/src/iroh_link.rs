@@ -28,7 +28,7 @@ use aivory_link::frame::{read_frame, write_frame};
 use aivory_link::hello::{HELLO_METHOD, Hello, HelloReply, UNAUTHORIZED};
 use aivory_link::iroh::endpoint::{Connection as QuicConnection, Incoming, RecvStream, SendStream};
 use aivory_link::iroh::{Endpoint, Watcher};
-use aivory_link::{MESH_ALPN, keys};
+use aivory_link::{MESH_ALPN, WORK_ALPN, keys};
 use serde_json::{Value, json};
 use tokio::runtime::{Builder, Handle, Runtime};
 
@@ -113,6 +113,9 @@ impl IrohLink {
             let direct: Vec<String> = direct.iter().map(ToString::to_string).collect();
             mesh.set_addrs(options.relay.url(), &direct);
             mesh.attach(endpoint.clone(), runtime.handle().clone());
+            if options.bind.is_none() {
+                runtime.spawn(watch_cables(endpoint.clone(), Arc::clone(mesh), direct));
+            }
         }
         if options.relay == RelayChoice::Default {
             runtime.spawn(publish_relay(
@@ -184,6 +187,21 @@ fn dialable(bound: &[SocketAddr]) -> Vec<SocketAddr> {
     out
 }
 
+/// Name the addresses of a direct cable to the peers, also of a cable that comes later.
+async fn watch_cables(endpoint: Endpoint, mesh: Arc<Mesh>, direct: Vec<String>) {
+    let mut last = Vec::new();
+    while !endpoint.is_closed() {
+        let cables = endpoint::add_link_local(&endpoint).await;
+        if cables != last {
+            let mut all = direct.clone();
+            all.extend(cables.iter().map(ToString::to_string));
+            mesh.set_addrs(None, &all);
+            last = cables;
+        }
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    }
+}
+
 /// Wait for the home relay, then name it in the pairing links.
 async fn publish_relay(endpoint: Endpoint, pairings: Arc<Pairings>, mesh: Option<Arc<Mesh>>) {
     if tokio::time::timeout(ONLINE_WAIT, endpoint.online())
@@ -222,6 +240,19 @@ async fn connection(incoming: Incoming, ctx: &Context) -> io::Result<()> {
                 Ok(())
             }
         };
+    }
+    if conn.alpn() == WORK_ALPN {
+        let peer = conn.remote_id().to_string();
+        let work = ctx
+            .mesh
+            .as_ref()
+            .filter(|mesh| mesh.right_of(&peer).is_some())
+            .and_then(|mesh| mesh.work());
+        match work {
+            Some(work) => crate::work::host::serve(work, conn).await,
+            None => conn.close(CLOSE_REJECTED.into(), b"not paired"),
+        }
+        return Ok(());
     }
     let peer = conn.remote_id().to_string();
     let (mut send, mut recv) = conn.accept_bi().await.map_err(io::Error::other)?;

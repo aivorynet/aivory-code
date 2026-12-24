@@ -5,8 +5,8 @@
 use aivory_protocol::rpc::{
     AnswerParams, AutopilotPatch, DispatchParams, NewSessionParams, SendParams, SessionRef, method,
 };
-use aivory_protocol::{ComposerPrefs, Look};
-use gpui::{App, Entity};
+use aivory_protocol::{ComposerPrefs, Look, Pane, SessionState};
+use gpui::{AnyElement, App, Div, Entity, IntoElement, Stateful, StatefulInteractiveElement};
 
 use crate::model::Model;
 
@@ -34,6 +34,8 @@ pub enum Action {
     Stop(String),
     /// `session/resume`.
     Resume(String),
+    /// `session/continueAtReset`: go on when the usage limit ends, or take that plan back.
+    ContinueAtReset { id: String, on: bool },
     /// `autopilot/set`.
     Autopilot(AutopilotPatch),
     /// `session/mode`: the permission mode from the next turn on.
@@ -110,6 +112,7 @@ impl Action {
             Self::Park(_) => method::SessionPark::NAME,
             Self::Stop(_) => method::SessionStop::NAME,
             Self::Resume(_) => method::SessionResume::NAME,
+            Self::ContinueAtReset { .. } => method::SessionContinueAtReset::NAME,
             Self::Autopilot(_) => method::AutopilotSet::NAME,
             Self::SetLook(_) | Self::SetUiScale(_) | Self::SetDefaultModel { .. } => {
                 method::SettingsSet::NAME
@@ -120,6 +123,78 @@ impl Action {
             Self::InboxAnswer { .. } => method::InboxAnswer::NAME,
         }
     }
+}
+
+/// A control of a session, the same in every look.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionKey {
+    pub id: &'static str,
+    pub label: String,
+    pub action: Action,
+}
+
+/// The controls that a session has in its state. `clock` writes a time as `17:40`.
+///
+/// aivoryd can pause, park and stop only a session that it runs. A session that works in a
+/// terminal has no control here, because a second process on it would break it.
+///
+/// `owned`: aivoryd runs its process ([`Model::owns`]).
+pub fn session_keys(
+    p: &Pane,
+    owned: bool,
+    clock: impl Fn(aivory_protocol::UnixMs) -> String,
+) -> Vec<SessionKey> {
+    use SessionState::{Done, Error, Idle, NeedsYou, Parked, Working};
+    let key = |id, label: &str, action| SessionKey {
+        id,
+        label: label.to_string(),
+        action,
+    };
+    let mut keys = Vec::new();
+    if let Some(limit) = &p.limit {
+        let at = clock(limit.resets_at);
+        let label = if limit.scheduled {
+            format!("Continues at {at} ×")
+        } else {
+            format!("Continue at {at}")
+        };
+        let action = Action::ContinueAtReset {
+            id: p.id.clone(),
+            on: !limit.scheduled,
+        };
+        keys.push(key("limit", &label, action));
+    }
+    if owned && p.state == Working {
+        keys.push(key("pause", "Pause", Action::Pause(p.id.clone())));
+    }
+    if matches!(p.state, Error | Parked | Done) {
+        keys.push(key("resume", "Resume", Action::Resume(p.id.clone())));
+    }
+    if owned && matches!(p.state, Working | NeedsYou | Idle | Error) {
+        keys.push(key("park", "Park", Action::Park(p.id.clone())));
+        keys.push(key("stop", "Stop", Action::Stop(p.id.clone())));
+    }
+    keys
+}
+
+/// The controls of a session as buttons. `make` draws one button in the style of the look.
+pub fn key_buttons(
+    model: &Entity<Model>,
+    p: &Pane,
+    prefix: &str,
+    cx: &App,
+    make: impl Fn(String, &str) -> Stateful<Div>,
+) -> Vec<AnyElement> {
+    let m = model.read(cx);
+    session_keys(p, m.owns(p), |at| m.clock(at))
+        .into_iter()
+        .map(|key| {
+            let model = model.clone();
+            make(format!("{prefix}-{}", key.id), &key.label)
+                .on_click(move |_, _, cx| act(&model, key.action.clone(), cx))
+                .into_any_element()
+        })
+        .collect()
 }
 
 /// Send an action to aivoryd. Navigation (open a screen, focus a session) stays with the
@@ -198,6 +273,10 @@ pub fn act(model: &Entity<Model>, action: Action, cx: &mut App) {
         Action::Park(s) => model.send::<method::SessionPark>(id(s), cx),
         Action::Stop(s) => model.send::<method::SessionStop>(id(s), cx),
         Action::Resume(s) => model.send::<method::SessionResume>(id(s), cx),
+        Action::ContinueAtReset { id, on } => model.send::<method::SessionContinueAtReset>(
+            aivory_protocol::rpc::ContinueAtResetParams { id, on },
+            cx,
+        ),
         Action::Autopilot(patch) => model.send::<method::AutopilotSet>(patch, cx),
         Action::InboxAnswer { id, option, text } => model.send::<method::InboxAnswer>(
             aivory_protocol::rpc::InboxAnswerParams { id, option, text },

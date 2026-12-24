@@ -963,7 +963,7 @@ impl ReposScreen {
     ) -> AnyElement {
         let detail = self.details.get(&cb.id).cloned();
         let body = match (self.tab, detail.as_deref()) {
-            (_, None) => muted_note("Loads the repo from aivoryd…"),
+            (_, None) => muted_note("Loading the repo…"),
             (Tab::Parts, Some(d)) => self.parts_tab(cb, d, live, flow, now, width, cx),
             (Tab::Files, Some(d)) => self.files_tab(cb, d, live, cx),
             (Tab::Activity, Some(d)) => self.activity_tab(d, narrow, cx),
@@ -1516,7 +1516,9 @@ impl Render for ReposScreen {
             selected.and_then(|id| codebases.iter().find(|c| c.id == id)),
         ) {
             (None, _) => centered_note(self.model.read(cx).wait_text()),
-            (Some(_), None) => centered_note("No codebases yet. Add a repo to start."),
+            (Some(_), None) => centered_note(
+                "No repo yet. Add one with the button above, or run an agent in a repo folder: it shows here by itself.",
+            ),
             (Some(_), Some(cb)) => div()
                 .flex_1()
                 .min_h(px(0.))
@@ -1576,7 +1578,7 @@ fn ghost_button(id: impl Into<ElementId>, label: &'static str, primary: bool) ->
         button
             .border_color(rgb(tk().primary))
             .bg(rgb(tk().primary))
-            .text_color(rgb(tk().card))
+            .text_color(rgb(crate::ui::on_primary()))
             .font_weight(FontWeight::MEDIUM)
             .hover(|s| {
                 s.bg(rgb(tk().primary_hover))
@@ -1959,14 +1961,17 @@ fn plural(n: usize, one: &str) -> String {
     }
 }
 
-/// `10 codebases · 3 daemons · 31 parts`.
+/// `10 codebases · 3 computers · 31 parts`.
 fn header_text(codebases: &[Codebase]) -> String {
+    if codebases.is_empty() {
+        return String::new();
+    }
     let daemons: HashSet<&str> = codebases.iter().map(|c| c.daemon.as_str()).collect();
     let parts: usize = codebases.iter().map(|c| c.parts.len()).sum();
     format!(
         "{} · {} · {}",
-        plural(codebases.len(), "codebase"),
-        plural(daemons.len(), "daemon"),
+        plural(codebases.len(), "repo"),
+        plural(daemons.len(), "computer"),
         plural(parts, "part")
     )
 }
@@ -2377,9 +2382,9 @@ mod tests {
             codebase("b", "desktop", &["z"]),
             codebase("c", "runner", &[]),
         ];
-        assert_eq!(header_text(&cbs), "3 codebases · 2 daemons · 3 parts");
-        assert_eq!(header_text(&cbs[..1]), "1 codebase · 1 daemon · 2 parts");
-        assert_eq!(header_text(&[]), "0 codebases · 0 daemons · 0 parts");
+        assert_eq!(header_text(&cbs), "3 repos · 2 computers · 3 parts");
+        assert_eq!(header_text(&cbs[..1]), "1 repo · 1 computer · 2 parts");
+        assert_eq!(header_text(&[]), "");
     }
 
     #[test]
@@ -2387,7 +2392,7 @@ mod tests {
         let demo = Demo::new();
         let cbs = &demo.war_room.codebases;
         let text = header_text(cbs);
-        assert!(text.starts_with("10 codebases · 3 daemons · "), "{text}");
+        assert!(text.starts_with("10 repos · 3 computers · "), "{text}");
         let parts: usize = cbs.iter().map(|c| c.parts.len()).sum();
         assert!(text.ends_with(&format!("{parts} parts")), "{text}");
     }

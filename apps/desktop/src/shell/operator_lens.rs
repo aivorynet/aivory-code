@@ -305,8 +305,8 @@ impl Render for OperatorLens {
                         true,
                         "Lens",
                         "1",
-                        "no codebase",
-                        prose("No codebase yet."),
+                        "no repo",
+                        prose("No repo yet."),
                     )
                     .flex_1()
                     .into_any_element(),
@@ -342,7 +342,7 @@ impl Render for OperatorLens {
             "F4",
             "Lens",
             vec![
-                ("codebase".into(), codebase.clone()),
+                ("repo".into(), codebase.clone()),
                 ("files".into(), nodes.len().to_string()),
                 ("hot files".into(), hot.len().to_string()),
                 (
@@ -360,7 +360,7 @@ impl Render for OperatorLens {
         // The menu.
         let mut menu = div().flex().flex_col().gap(px(2.));
         for (to, label, count) in [
-            (Left::Codebase, "Codebase ▾", None),
+            (Left::Codebase, "Repo ▾", None),
             (Left::Map, "Map", detail.as_ref().map(|d| d.parts.len())),
             (Left::Hot, "Hot files", Some(hot.len())),
             (Left::Search, "Search", None),
@@ -408,7 +408,7 @@ impl Render for OperatorLens {
         let list_title: String;
         match self.left {
             Left::Codebase => {
-                list_title = "Pick a codebase".into();
+                list_title = "Pick a repo".into();
                 for (k, c) in war.iter().flat_map(|w| w.codebases.iter()).enumerate() {
                     let id = c.id.clone();
                     list = list.child(
@@ -459,7 +459,7 @@ impl Render for OperatorLens {
                         );
                     }
                     if parts.is_empty() {
-                        list = list.child(prose("No parts in this codebase."));
+                        list = list.child(prose("No parts in this repo."));
                     }
                 }
                 Some(name) => {
@@ -680,7 +680,9 @@ impl Render for OperatorLens {
                     Deep::Source => {
                         body = body.child(caption("Source"));
                         let mut src = div().flex().flex_col().text_size(ts(T_LABEL));
-                        for (i, l) in f.text.lines().take(SOURCE_LINES).enumerate() {
+                        let key = format!("code:{}", f.path);
+                        let shown = crate::whole::cap(&key, SOURCE_LINES, cx);
+                        for (i, l) in f.text.lines().take(shown).enumerate() {
                             src = src.child(
                                 div()
                                     .flex_none()
@@ -708,6 +710,10 @@ impl Render for OperatorLens {
                                     ),
                             );
                         }
+                        src = src.children(
+                            crate::whole::more(&key, SOURCE_LINES, f.text.lines().count(), cx)
+                                .map(|d| d.text_color(rgb(BLUE_HI))),
+                        );
                         body = body.child(src);
                     }
                 }

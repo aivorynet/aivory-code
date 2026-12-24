@@ -22,6 +22,7 @@ use super::panels::{
 use super::panels::{OUTLINE, Press, S_ENTRY, S_LABEL};
 use super::{Pick, WarRoomScreen};
 use crate::actions::Action;
+use crate::fleet::Place as _;
 use crate::theme::*;
 use crate::ui;
 use crate::warroom::Overlay;
@@ -110,7 +111,7 @@ pub(super) const KINDS: [(&str, &str); 6] = [
     ("locks", "Permission locks"),
     ("power", "Power"),
     ("osview", "osview"),
-    ("log", "aivoryd log"),
+    ("log", "Service log"),
     ("sel", "Selected session"),
 ];
 
@@ -639,7 +640,7 @@ impl WarRoomScreen {
             ("locks", "Permission locks"),
             ("power", "Power"),
             ("osview", "osview"),
-            ("log", "aivoryd log"),
+            ("log", "Service log"),
             ("sel", "Selected session"),
         ]
         .into_iter()
@@ -1175,7 +1176,7 @@ impl WarRoomScreen {
         self.win(
             cx,
             "sel",
-            format!("{} / {} — {}", s.codebase, part_of(s), s.title),
+            format!("{} / {} — {}", s.place(), part_of(s), s.title),
             div()
                 .flex()
                 .flex_col()
@@ -1236,7 +1237,7 @@ impl WarRoomScreen {
             });
             charts.push((name, value, CHART[i], p.clone(), gauge));
         }
-        let total: f64 = live(war).iter().map(|s| s.cost).sum();
+        let total: f64 = live(war).iter().map(|s| s.cost).sum::<f64>() + 0.0;
         let per_hour = h.mean("$", 60) * 3600.;
         charts.push((
             format!("spend · ${total:.2} · ${per_hour:.2}/h"),
@@ -1420,7 +1421,7 @@ impl WarRoomScreen {
         self.win(
             cx,
             "log",
-            "winterm — aivoryd.log",
+            "winterm — service log",
             div().size_full().p(px(6.)).child(screen(body).size_full()),
         )
     }
@@ -1454,7 +1455,7 @@ impl WarRoomScreen {
             rich(&[
                 (s.provider.clone(), true),
                 (" on ".to_string(), false),
-                (format!("{} / {}", s.codebase, part_of(s)), true),
+                (format!("{} / {}", s.place(), part_of(s)), true),
                 (format!(" {tail} It waits {wait} min."), false),
             ])
         };
@@ -1731,7 +1732,7 @@ impl WarRoomScreen {
                 )
                 .child(
                     frame(
-                        format!("aivoryd — {word} {} of {}", index + 1, queue.len()),
+                        format!("AIVory Code — {word} {} of {}", index + 1, queue.len()),
                         TITLE_ASK,
                         ctl,
                         div()
@@ -1828,7 +1829,7 @@ impl WarRoomScreen {
                 div()
                     .text_size(ui::ts(S_ENTRY))
                     .text_color(rgb(0xFFFFFF))
-                    .child("No live session in this codebase."),
+                    .child("No live session in this repo."),
             );
         }
         for r in 0..rows {
@@ -1892,7 +1893,7 @@ impl WarRoomScreen {
                     .font_weight(FontWeight::BOLD)
                     .text_size(ui::ts(S_LABEL))
                     .text_color(rgb(0xFFFFFF))
-                    .child(format!("CAM {no:02} {}/{}", s.codebase, part_of(s)))
+                    .child(format!("CAM {no:02} {}/{}", s.place(), part_of(s)))
                     .child(
                         div()
                             .flex()

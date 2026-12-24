@@ -892,7 +892,7 @@ impl LensScreen {
         };
         let count = self.tree_rows.len();
         let list: AnyElement = if self.detail.is_none() {
-            note_line("Loads the files from aivoryd…")
+            note_line("Loading the files…")
         } else if count == 0 {
             note_line(if query.is_empty() {
                 "No files mapped yet."
@@ -1265,7 +1265,7 @@ pub(crate) fn gb_primary(
     gb_button(id, label, false)
         .border_color(rgb(tk().primary))
         .bg(rgb(tk().primary))
-        .text_color(rgb(tk().card))
+        .text_color(rgb(crate::ui::on_primary()))
         .font_weight(FontWeight::MEDIUM)
         .hover(|s| {
             s.bg(rgb(tk().primary_hover))

@@ -61,7 +61,7 @@ impl LensScreen {
 
     fn file_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let (total, language, truncated, symbols) = match &self.file {
-            FileState::Loading => return placeholder("Loads the file from aivoryd…"),
+            FileState::Loading => return placeholder("Loading the file…"),
             FileState::Failed(e) => {
                 return placeholder(&format!("Cannot open {}: {e}", self.path));
             }

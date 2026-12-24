@@ -25,8 +25,7 @@ impl WarRoomScreen {
             return input.clone();
         }
         let input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Dispatch: @codebase add refund tests with codex")
+            InputState::new(window, cx).placeholder("Start work: @repo add refund tests with codex")
         });
         let events = cx.subscribe_in(
             &input,

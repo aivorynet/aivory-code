@@ -70,6 +70,21 @@ pub(super) enum Request {
     Tool { text: String, risky: bool },
 }
 
+/// The tool that runs a command on another computer of the user.
+const RUN_ON: &str = "mcp__aivory__run_on";
+
+/// The result files that a command on another computer brings back.
+fn out_of(input: &Value) -> Vec<String> {
+    input
+        .get("out")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect()
+}
+
 pub(super) fn classify(tool: &str, input: &Value) -> Request {
     match tool {
         "ExitPlanMode" => {
@@ -90,7 +105,7 @@ pub(super) fn classify(tool: &str, input: &Value) -> Request {
         }
         _ => Request::Tool {
             text: describe(tool, input),
-            risky: matches!(tool, "Bash" | "PowerShell"),
+            risky: matches!(tool, "Bash" | "PowerShell" | RUN_ON),
         },
     }
 }
@@ -100,6 +115,20 @@ pub(super) fn describe(tool: &str, input: &Value) -> String {
     let field = |name: &str| input.get(name).and_then(Value::as_str).map(str::to_string);
     let text = match tool {
         "Bash" | "PowerShell" => field("command"),
+        RUN_ON => field("command").map(|c| {
+            let place = field("on")
+                .filter(|n| n != "auto")
+                .unwrap_or_else(|| "another computer".into());
+            let folder = field("folder").map_or_else(String::new, |f| format!(", project {f}"));
+            let out = out_of(input);
+            let out = if out.is_empty() {
+                String::new()
+            } else {
+                format!("\nWrites here: {}", out.join(", "))
+            };
+            let image = field("image").map_or_else(String::new, |i| format!(", image {i}"));
+            format!("On {place}{folder}{image}: {c}{out}")
+        }),
         "Read" | "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {
             field("file_path").or_else(|| field("notebook_path"))
         }
@@ -253,6 +282,13 @@ pub(super) fn allow_payload(input: &Value, answers: Option<&[(String, String)]>)
 pub(super) fn rule_key(tool: &str, input: &Value) -> String {
     match (tool, input.get("command").and_then(Value::as_str)) {
         ("Bash" | "PowerShell", Some(cmd)) => format!("{tool}\0{cmd}"),
+        (RUN_ON, Some(cmd)) => {
+            let on = input.get("on").and_then(Value::as_str).unwrap_or("auto");
+            let folder = input.get("folder").and_then(Value::as_str).unwrap_or("");
+            let out = out_of(input).join("\0");
+            let image = input.get("image").and_then(Value::as_str).unwrap_or("");
+            format!("{tool}\0{on}\0{cmd}\0{folder}\0{image}\0{out}")
+        }
         _ => tool.to_string(),
     }
 }
@@ -348,6 +384,28 @@ mod tests {
         );
         assert_eq!(rule_key("Edit", &json!({"file_path": "a"})), "Edit");
         assert_eq!(rule_key("Edit", &json!({"file_path": "b"})), "Edit");
+    }
+
+    #[test]
+    fn a_command_on_another_computer_asks_like_a_shell_command() {
+        let input = json!({"command": "cargo test", "on": "MINI"});
+        let r = classify(RUN_ON, &input);
+        assert_eq!(
+            r,
+            Request::Tool {
+                text: "On MINI: cargo test".into(),
+                risky: true
+            }
+        );
+        let other = json!({"command": "cargo test", "on": "BIG"});
+        assert_ne!(rule_key(RUN_ON, &input), rule_key(RUN_ON, &other));
+        // The answer "always" for one command does not cover other files or folders.
+        let wide = json!({"command": "cargo test", "on": "MINI", "folder": "/home", "out": ["**"]});
+        assert_ne!(rule_key(RUN_ON, &input), rule_key(RUN_ON, &wide));
+        assert_eq!(
+            describe(RUN_ON, &wide),
+            "On MINI, project /home: cargo test\nWrites here: **"
+        );
     }
 
     #[test]

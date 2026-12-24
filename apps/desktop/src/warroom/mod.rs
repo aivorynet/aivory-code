@@ -464,6 +464,7 @@ impl WarRoomScreen {
                     .as_ref()
                     .map_or(0, |w| search::matches(&w.sessions, &query).len());
                 self.search.selected = search::move_selection(self.search.selected, hits, delta);
+                self.search.scroll.scroll_to_item(self.search.selected);
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -645,6 +646,11 @@ impl WarRoomScreen {
         )
         .with_priority(1)
         .into_any_element()
+    }
+
+    /// The war room has the keys: no text field in it has the focus.
+    pub fn has_focus(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
     }
 
     /// The last `resources/memory` reading (the Command sidebar shows it).
@@ -922,7 +928,10 @@ impl WarRoomScreen {
                     id: pane.id.clone(),
                     ask: ask.id.clone(),
                     option: None,
-                    text: Some(text),
+                    text: Some(match self.tools.get(session) {
+                        Some(tools) => tools.answer(text),
+                        None => text,
+                    }),
                 },
                 cx,
             );
@@ -1731,7 +1740,7 @@ impl WarRoomScreen {
                 ui::stepper("ap-run", a.max_running.to_string(), run_dec, run_inc),
             ))
             .child(ui::popover_row(
-                "Max per codebase",
+                "Max per repo",
                 ui::stepper("ap-per", a.max_per_codebase.to_string(), per_dec, per_inc),
             ))
             .child(ui::popover_row(
@@ -1749,17 +1758,24 @@ impl Render for WarRoomScreen {
         } else {
             self.render_header(window, cx)
         };
+        // A look with its own frame has no second header while the app starts.
+        let framed = tk().look != aivory_protocol::Look::Minimal;
         let Some(war) = self.war.clone() else {
-            return div().size_full().flex().flex_col().child(header).child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(crate::ui::ts(crate::theme::T_SMALL))
-                    .text_color(rgb(tk().muted))
-                    .child(self.model.read(cx).wait_text()),
-            );
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .when(!framed, |d| d.child(header))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(crate::ui::ts(crate::theme::T_SMALL))
+                        .text_color(rgb(tk().muted))
+                        .child(self.model.read(cx).wait_text()),
+                );
         };
         self.tick_fps(window);
         if self.clock.0 != war.now {
@@ -2091,7 +2107,7 @@ impl WarRoomScreen {
     /// next frame comes at once.
     fn ease_counters(&mut self, war: &WarRoom, window: &mut Window) {
         let tokens = war.sessions.iter().map(|s| s.tokens).sum::<u64>() as f64;
-        let spent: f64 = war.sessions.iter().map(|s| s.cost).sum();
+        let spent: f64 = war.sessions.iter().map(|s| s.cost).sum::<f64>() + 0.0;
         let step = |shown: f64, target: f64, close: f64| {
             let next = shown + (target - shown) * 0.18;
             if (target - next).abs() <= close {

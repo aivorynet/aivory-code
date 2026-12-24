@@ -19,6 +19,7 @@ use super::{Screen, Shell};
 use crate::command_inbox::{CommandInbox, CommandInboxEvent};
 use crate::command_kit::{self as cmd, c};
 use crate::command_screens::{CmdEvent, CommandRepos, CommandSetup, CommandTasks, CommandUnit};
+use crate::fleet::Place as _;
 use crate::rts::{Frame9, frame, sprites};
 use crate::theme::tk;
 use crate::warroom::skins::command::{SIDE_W, Unit, rts_waits};
@@ -484,7 +485,7 @@ impl Shell {
                                 .text_color(c(cmd::WHITE, 1.)),
                         )
                         .child(
-                            cmd::label(cmd::up(&format!("{} · {}", p.codebase, p.provider)))
+                            cmd::label(cmd::up(&format!("{} · {}", p.place(), p.provider)))
                                 .whitespace_nowrap()
                                 .overflow_hidden()
                                 .text_ellipsis(),
@@ -768,7 +769,16 @@ impl Shell {
                             cmd::S_LABEL,
                         )),
                 )
-                .child(cmd::bar(if total > 0. { used / total } else { 0. })),
+                .child(cmd::bar(if total > 0. { used / total } else { 0. }))
+                // The well has room for one line under the bar.
+                .children(crate::fleet::entry(
+                    "cmd-computers",
+                    self.model.read(cx),
+                    |text| {
+                        cmd::data(text.to_uppercase(), cmd::S_LABEL)
+                            .hover(|s| s.text_color(gpui::white()))
+                    },
+                )),
         )
     }
 }

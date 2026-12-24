@@ -126,7 +126,7 @@ pub struct Shell {
     /// The Neon list screens: made when they first show, then kept.
     night_screens: neon_screens::NightScreens,
     /// The Bridge Settings screen hands over to the full Settings screen.
-    bridge_full_settings: bool,
+    bridge_full: bool,
     /// The Focus view: kept while it is on screen, so its editor state survives a session switch.
     focus: Option<(Entity<FocusScreen>, Subscription)>,
     /// The lens on screen, or behind a deep dive that it opened. Back returns to `lens_back`.
@@ -143,10 +143,13 @@ pub struct Shell {
     /// The Operator look: the start of its animation clock, the steer line of the session view.
     /// The Operator look: its list screens, and the full Settings screen inside its frame.
     operator_screens: operator_screens::OperatorScreens,
-    operator_full_settings: bool,
+    operator_full: bool,
     _clock: Task<()>,
     /// The New session dialog over every screen (key N), and a request to open it.
     new_dialog: Option<(Entity<crate::new_session::NewSessionDialog>, Subscription)>,
+    /// The list of all sessions over the screen (Ctrl K, L).
+    roster: Option<(Entity<crate::roster::Roster>, Subscription)>,
+    roster_pending: Option<crate::roster::View>,
     /// Open the launcher at the next frame, for this purpose.
     new_pending: Option<crate::new_session::Purpose>,
     /// The view of a custom theme layout (ADR 0024), made when a layout first shows.
@@ -217,6 +220,15 @@ impl Shell {
                 ReposEvent::OpenSessions(ids) => this.open_first(ids, cx),
             }),
         ];
+        let mut subscriptions = subscriptions;
+        let weak = cx.entity().downgrade();
+        subscriptions.push(cx.intercept_keystrokes(move |event, window, cx| {
+            let key = event.keystroke.clone();
+            let taken = weak.update(cx, |s, cx| s.roster_key(&key, window, cx));
+            if taken.unwrap_or(false) {
+                cx.stop_propagation();
+            }
+        }));
         let clock = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -227,6 +239,9 @@ impl Shell {
                 }
             }
         });
+        let full = std::env::var("AIVORY_FULL").is_ok_and(|v| !v.is_empty());
+        let mut holo_screens = holo::HoloScreens::default();
+        holo_screens.full = full;
         Self {
             max_or_full: false,
             hint_timer: None,
@@ -256,11 +271,12 @@ impl Shell {
             repos,
             settings,
             bridge_screens: BridgeScreens::default(),
-            holo_screens: holo::HoloScreens::default(),
+            holo_screens,
             tactical_screens: Default::default(),
             command: Default::default(),
             night_screens: Default::default(),
-            bridge_full_settings: false,
+            // `AIVORY_FULL=1` starts with the full screens in the themed looks (screenshot runs).
+            bridge_full: full,
             focus: None,
             lens: None,
             lens_back: Screen::Repos,
@@ -270,9 +286,19 @@ impl Shell {
             irix_screens: Default::default(),
             irix_menu: false,
             operator_screens: Default::default(),
-            operator_full_settings: false,
+            operator_full: full,
             _clock: clock,
             new_dialog: None,
+            roster: None,
+            // `AIVORY_ROSTER=1` starts with the session list (screenshot runs).
+            roster_pending: std::env::var("AIVORY_ROSTER")
+                .ok()
+                .filter(|v| !v.is_empty())
+                .map(|v| match v.as_str() {
+                    "computers" => crate::roster::View::Computers,
+                    "jobs" => crate::roster::View::Jobs,
+                    _ => crate::roster::View::Sessions,
+                }),
             new_pending: None,
             themed: None,
             themed_dialog: None,
@@ -303,14 +329,25 @@ impl Shell {
 
     /// Open the pairing card of the full settings screen, in every look.
     pub(crate) fn open_pairing(&mut self, cx: &mut Context<Self>) {
-        self.go(Screen::Settings, cx);
-        self.bridge_full_settings = true;
-        self.holo_screens.full_settings = true;
-        self.operator_full_settings = true;
-        self.tactical_screens.full = true;
-        self.command.full = true;
+        self.open_full_settings(cx);
         self.settings.update(cx, |s, cx| s.open_pairing(cx));
         cx.notify();
+    }
+
+    /// Open Settings > Computers, in every look.
+    pub(crate) fn open_computers(&mut self, cx: &mut Context<Self>) {
+        self.open_full_settings(cx);
+        self.settings.update(cx, |s, cx| s.open_computers(cx));
+        cx.notify();
+    }
+
+    fn open_full_settings(&mut self, cx: &mut Context<Self>) {
+        self.go(Screen::Settings, cx);
+        self.bridge_full = true;
+        self.holo_screens.full = true;
+        self.operator_full = true;
+        self.tactical_screens.full = true;
+        self.command.full = true;
     }
 
     /// Open the session screen of a session; Back returns to the screen on view now.
@@ -444,7 +481,9 @@ impl Shell {
         if screen != Screen::Lens {
             self.lens = None;
         }
-        self.bridge_full_settings = false;
+        self.bridge_full = false;
+        self.holo_screens.full = false;
+        self.operator_full = false;
         self.tactical_screens.full = false;
         self.command.full = false;
         self.screen = screen;
@@ -607,7 +646,7 @@ impl Shell {
             let id = n.id;
             let color = match n.kind {
                 crate::notice::Kind::Failure => tk().e,
-                crate::notice::Kind::Info => tk().ok,
+                _ => tk().ok,
             };
             let mut card = div()
                 .id(SharedString::from(format!("toast-{id}")))
@@ -659,14 +698,43 @@ impl Shell {
                         .whitespace_nowrap()
                         .cursor_pointer()
                         .hover(|s| s.bg(rgb(tk().track_2)))
-                        .on_click(move |_, _, cx| cx.open_url(help.url))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.open_url(help.url);
+                            if help.label == crate::review::RATE {
+                                this.model.update(cx, |m, cx| m.dismiss_notice(id, cx));
+                            }
+                        }))
                         .child(help.label),
+                );
+            }
+            if n.kind == crate::notice::Kind::Start {
+                card = card.child(
+                    div()
+                        .id("toast-start")
+                        .h(px(26.))
+                        .px(px(10.))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .rounded(px(6.))
+                        .bg(rgb(tk().track))
+                        .text_color(rgb(tk().ink))
+                        .whitespace_nowrap()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(tk().track_2)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.model.update(cx, |m, cx| m.dismiss_notice(id, cx));
+                            crate::life::set("startWithSystem", true.into(), &this.model, cx);
+                        }))
+                        .child("Start with the system"),
                 );
             }
             card = card.child(
                 div()
                     .id(SharedString::from(format!("toast-x-{id}")))
-                    .size(px(24.))
+                    .h(px(24.))
+                    .min_w(px(24.))
+                    .px(px(if n.kind.stays() { 8. } else { 0. }))
                     .flex()
                     .flex_none()
                     .items_center()
@@ -679,21 +747,130 @@ impl Shell {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.model.update(cx, |m, cx| m.dismiss_notice(id, cx))
                     }))
-                    .child("×"),
+                    .child(if n.kind.stays() { "Not now" } else { "×" }),
             );
             col = col.child(card);
         }
         Some(col)
     }
 
+    /// The first start: no session yet. The card says what to do, in every look.
+    fn welcome(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        use crate::overlay_style as os;
+        let model = self.model.read(cx);
+        let empty = model.war.as_ref().is_some_and(|w| w.sessions.is_empty());
+        if !empty
+            || model.link != Link::Running
+            || self.screen != Screen::WarRoom
+            || self.roster.is_some()
+            || self.new_dialog.is_some()
+        {
+            return None;
+        }
+        let st = os::style();
+        let button = |id: &'static str, label: &str, primary: bool| {
+            os::button(
+                div()
+                    .id(id)
+                    .min_h(ui::sw(32.))
+                    .px(px(14.))
+                    .flex()
+                    .items_center()
+                    .cursor_pointer(),
+                primary,
+            )
+            .child(SharedString::from(os::caps_text(label)))
+        };
+        let card = os::menu_frame()
+            .occlude()
+            .w(px(460.))
+            .p(px(20.))
+            .gap(px(12.))
+            .shadow(ui::popover_shadow())
+            .text_size(ui::ts(crate::theme::T_BODY))
+            .child(
+                div()
+                    .text_color(os::color(st.bright))
+                    .text_size(ui::ts(crate::theme::T_TITLE))
+                    .child(SharedString::from(os::caps_text("No sessions yet"))),
+            )
+            .child(
+                "Start an agent here, or run claude, codex or gemini in a terminal. \
+                 Each session of this computer shows here by itself.",
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .child(
+                        button("welcome-new", "New session", true).on_click(|_, _, cx| {
+                            crate::new_session::request(crate::new_session::Purpose::Task, cx)
+                        }),
+                    )
+                    .child(
+                        button("welcome-phone", "Pair a phone", false)
+                            .on_click(cx.listener(|this, _, _, cx| this.open_pairing(cx))),
+                    )
+                    .child(
+                        button("welcome-computer", "Add a computer", false)
+                            .on_click(cx.listener(|this, _, _, cx| this.open_computers(cx))),
+                    ),
+            );
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(card),
+        )
+    }
+
+    /// A lasting sign while the daemon is away, in the looks that have no status text of
+    /// their own (Minimal and Bridge have one).
+    fn offline_sign(&self, cx: &Context<Self>) -> Option<gpui::Div> {
+        if matches!(
+            tk().look,
+            aivory_protocol::Look::Minimal | aivory_protocol::Look::Bridge
+        ) || !matches!(self.model.read(cx).link, Link::Offline(_))
+        {
+            return None;
+        }
+        Some(
+            div()
+                .absolute()
+                .bottom(px(14.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    crate::overlay_style::menu_frame()
+                        .px(px(14.))
+                        .py(px(6.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().size(px(8.)).rounded_full().bg(rgb(tk().e)))
+                        .child(crate::overlay_style::caps_text(
+                            "The background service does not answer · this view is not up to date",
+                        )),
+                ),
+        )
+    }
+
     fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let model = self.model.read(cx);
         let counts = model.war.as_ref().map(|w| w.counts()).unwrap_or_default();
         let (daemon_color, daemon_text): (u32, SharedString) = match &model.link {
-            Link::Connecting => (tk().quiet, "aivoryd connecting".into()),
-            Link::Running if model.demo => (tk().ok, "aivoryd running · demo".into()),
-            Link::Running => (tk().ok, "aivoryd running".into()),
-            Link::Offline(_) => (tk().e, "aivoryd offline".into()),
+            Link::Connecting => (tk().quiet, "service starting".into()),
+            Link::Running if model.demo => (tk().ok, "service running · demo".into()),
+            Link::Running => (tk().ok, "service running".into()),
+            Link::Offline(_) => (tk().e, "service offline".into()),
         };
         let mut bar = div()
             .flex_none()
@@ -714,6 +891,11 @@ impl Shell {
                 bar = bar.child(status_item(None, usage_text(window, i == 0).into()));
             }
         }
+        bar = bar.children(crate::fleet::entry("status-computers", model, |text| {
+            div()
+                .hover(|s| s.text_color(rgb(tk().ink)))
+                .child(status_item(None, text.into()))
+        }));
         bar = bar.child(div().flex_1());
         if let Some(war) = &model.war {
             for (state, name) in [(war.hub, "hub"), (war.relay, "relay")] {
@@ -875,6 +1057,51 @@ impl Shell {
         Some(view.into_any_element())
     }
 
+    /// The keys of the session list. True when the key is used up.
+    fn roster_key(
+        &mut self,
+        key: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let m = &key.modifiers;
+        if let Some((roster, _)) = &self.roster {
+            match key.key.as_str() {
+                "up" => roster.update(cx, |r, cx| r.step(-1, cx)),
+                "down" => roster.update(cx, |r, cx| r.step(1, cx)),
+                "pageup" => roster.update(cx, |r, cx| r.step(-10, cx)),
+                "pagedown" => roster.update(cx, |r, cx| r.step(10, cx)),
+                "escape" => self.roster = None,
+                "k" if m.control || m.platform => self.roster = None,
+                _ => return false,
+            }
+            cx.notify();
+            return true;
+        }
+        let war_room = self.screen == Screen::WarRoom && !crate::themed::active();
+        let look = tk().look;
+        // On macOS Ctrl K cuts to the end of the line in a text field, so only Cmd K counts.
+        let chord = if cfg!(target_os = "macos") {
+            m.platform && !m.control
+        } else {
+            m.control && !m.platform
+        };
+        let search = key.key == "k" && chord && !m.alt && !m.shift;
+        // The Minimal war room has its own search under its search button.
+        let search = search && !(war_room && look == aivory_protocol::Look::Minimal);
+        // L outside a text field. The Command war room has its own list on this key.
+        let list = key.key == "l"
+            && !m.modified()
+            && (window.focused(cx).is_none() || self.war_room.read(cx).has_focus(window))
+            && !(war_room && look == aivory_protocol::Look::Command);
+        if self.new_dialog.is_some() || !(search || list) {
+            return false;
+        }
+        self.roster_pending = Some(crate::roster::View::Sessions);
+        cx.notify();
+        true
+    }
+
     /// Open the New session dialog at the next frame (it needs the window).
     fn open_new_session(&mut self, cx: &mut Context<Self>) {
         self.open_launcher(crate::new_session::Purpose::Session, cx);
@@ -948,6 +1175,25 @@ impl Render for Shell {
             });
             self.new_dialog = Some((dialog, sub));
         }
+        if let Some(view) = self
+            .roster_pending
+            .take()
+            .or_else(|| cx.try_global::<crate::roster::Request>().and_then(|r| r.0))
+        {
+            cx.set_global(crate::roster::Request(None));
+            let model = self.model.clone();
+            let list = cx.new(|cx| crate::roster::Roster::new(model, view, window, cx));
+            let sub = cx.subscribe(&list, |this, _, ev, cx| {
+                this.roster = None;
+                match ev {
+                    crate::roster::RosterEvent::Open(id) => this.open_session(id, cx),
+                    crate::roster::RosterEvent::Machines => this.open_computers(cx),
+                    crate::roster::RosterEvent::Close => {}
+                }
+                cx.notify();
+            });
+            self.roster = Some((list, sub));
+        }
         let looks = self.render_looks(window, cx).into_any_element();
         let keys = self.new_session_keys(cx);
         // A button of a look asked for the launcher.
@@ -959,6 +1205,14 @@ impl Render for Shell {
             self.new_dialog = None;
             self.new_pending = Some(purpose);
             cx.notify();
+        }
+        if cx
+            .try_global::<crate::settings::ComputersRequest>()
+            .is_some_and(|r| r.0)
+        {
+            cx.set_global(crate::settings::ComputersRequest(false));
+            self.new_dialog = None;
+            self.open_computers(cx);
         }
         let viewer = crate::media::viewer(cx);
         let full = window.is_fullscreen();
@@ -1003,6 +1257,10 @@ impl Render for Shell {
             .child(keys)
             .children(exit)
             .children(hint)
+            .children(self.offline_sign(cx))
+            .children(self.roster.as_ref().map(|(r, _)| r.clone()))
+            .children(crate::away::card(&self.model, cx))
+            .children(self.welcome(cx))
             .children(self.new_dialog.as_ref().map(|(d, _)| d.clone()))
             .children(viewer)
             .children(crate::complete::popup(cx))
@@ -1013,6 +1271,28 @@ impl Render for Shell {
 const FULL_SCREEN_HINT: Duration = Duration::from_secs(5);
 
 impl Shell {
+    /// The screen on view: a new window opens where the last one closed.
+    pub(crate) fn screen(&self) -> Screen {
+        self.screen.clone()
+    }
+
+    /// Show a screen for the tray, a notification or the global key.
+    pub(crate) fn show_screen(&mut self, screen: Screen, cx: &mut Context<Self>) {
+        match screen {
+            Screen::Session(id) => self.open_session(&id, cx),
+            Screen::Lens => {}
+            other => self.go(other, cx),
+        }
+    }
+
+    pub(crate) fn model_entity(&self) -> Entity<Model> {
+        self.model.clone()
+    }
+
+    pub(crate) fn show_new_session(&mut self, cx: &mut Context<Self>) {
+        self.open_new_session(cx);
+    }
+
     /// The hint at the top: F11 leaves the full screen.
     fn full_screen_hint() -> AnyElement {
         div()

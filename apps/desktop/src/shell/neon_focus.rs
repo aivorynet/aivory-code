@@ -73,6 +73,8 @@ pub(super) struct NightFocus {
     console: Entity<SessionConsole>,
     /// The list of hidden session tabs is open.
     more: bool,
+    scroll: gpui::ScrollHandle,
+    follow: crate::warroom::skins::operator::kit::Follow,
     _subs: Vec<Subscription>,
 }
 
@@ -99,6 +101,9 @@ fn console_theme() -> PaneTheme {
         ..PaneTheme::NAVY
     }
 }
+
+/// The most rows in the chat. It scrolls.
+const CHAT_ROWS: usize = 200;
 
 impl NightFocus {
     pub(super) fn new(
@@ -154,6 +159,8 @@ impl NightFocus {
             controls: Controls::default(),
             console,
             more: false,
+            scroll: gpui::ScrollHandle::new(),
+            follow: Default::default(),
             _subs: vec![observe, events, open_file],
         }
     }
@@ -203,7 +210,7 @@ impl NightFocus {
                 id: pane.id.clone(),
                 ask: ask.id.clone(),
                 option: None,
-                text: Some(text),
+                text: Some(self.tools.answer(text)),
             },
             _ => {
                 let images = self.tools.images();
@@ -366,38 +373,32 @@ impl Render for NightFocus {
             }
             menu.push(wrap.into_any_element());
         }
-        let (pause, stop) = (p.id.clone(), p.id.clone());
-        let actions = vec![
+        let mut actions = vec![
             button("nfo-back", "◂ Back", CYAN, false)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(NightFocusEvent::Back)))
                 .into_any_element(),
-            button("nfo-pause", "Pause", MIST, false)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    act(&this.model, Action::Pause(pause.clone()), cx);
-                }))
-                .into_any_element(),
-            button("nfo-stop", "Stop", RED, false)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    act(&this.model, Action::Stop(stop.clone()), cx);
-                }))
-                .into_any_element(),
         ];
+        actions.extend(crate::actions::key_buttons(
+            &self.model,
+            &p,
+            "nfo-key",
+            cx,
+            |id, label| button(id, label, if label == "Stop" { RED } else { MIST }, false),
+        ));
         let sub = format!(
             "{} / {} · {} · ${:.2}",
             p.codebase, p.model, state_word, p.cost
         );
 
         // ---- the chat: display lines, the decision, the composer -----------------------------
-        // As many display lines as fit, from a message on, top-aligned (no half-cut line).
-        let vh = f32::from(window.viewport_size().height);
-        let spare =
-            vh - 56. - 190. - 60. - 80. - if p.ask.is_some() { 140. } else { 0. } - 90. - 40.;
-        let fit = ((spare / 24.).floor() as usize).max(6);
+        // The chat stays at the newest line unless the owner scrolled up.
+        self.follow.session(&p.id, &self.scroll);
         let mut chat = div()
             .id("nfo-chat")
             .flex_1()
             .min_h(px(96.))
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .flex()
             .flex_col()
             .gap(px(4.))
@@ -425,7 +426,7 @@ impl Render for NightFocus {
             }
         }
         parts.push((run, None));
-        let mut budget = fit;
+        let mut budget = CHAT_ROWS;
         let mut blocks: Vec<AnyElement> = Vec::new();
         for (at, (run, shot)) in parts.into_iter().enumerate().rev() {
             if budget == 0 {
@@ -467,7 +468,9 @@ impl Render for NightFocus {
             let mut card = div()
                 .id("nfo-ask")
                 .flex_none()
-                .max_h(px((vh * 0.22).clamp(96., 300.)))
+                .max_h(px(
+                    (f32::from(window.viewport_size().height) * 0.22).clamp(96., 300.)
+                ))
                 .overflow_y_scroll()
                 .mx(px(PAD))
                 .mb(px(PAD))
@@ -626,7 +629,8 @@ impl Render for NightFocus {
                         format!("{}  +{} −{}", f.path, f.added, f.removed),
                         MIST,
                     )));
-                    for l in f.lines.iter().take(DIFF_LINES) {
+                    let key = format!("diff:{}", f.path);
+                    for l in f.lines.iter().take(crate::whole::cap(&key, DIFF_LINES, cx)) {
                         let (mark, c) = match l.kind {
                             DiffLineKind::Added => ('+', GREEN),
                             DiffLineKind::Removed => ('−', RED),
@@ -649,6 +653,10 @@ impl Render for NightFocus {
                                 .child(text),
                         );
                     }
+                    body = body.children(
+                        crate::whole::more(&key, DIFF_LINES, f.lines.len(), cx)
+                            .map(|d| d.text_color(rgb(MIST))),
+                    );
                 }
                 None => {
                     let calls: Vec<&aivory_protocol::Line> = p

@@ -31,8 +31,8 @@ pub(super) enum NightEvent {
     /// Open the pairing card of the full settings screen.
     PairPhone,
     OpenSession(String),
-    /// The full Settings screen.
-    AllSettings,
+    /// The full version of the screen on view.
+    Full,
 }
 
 /// The list screens and their event subscriptions: made when they first show, then kept.
@@ -249,7 +249,7 @@ fn kind_color(k: InboxKind) -> u32 {
 }
 
 impl Render for NightInbox {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = self.model.read(cx).war.as_ref().map_or(0, |w| w.now);
         let items = self.items();
         let cur = self
@@ -327,7 +327,6 @@ impl Render for NightInbox {
         if rows.is_empty() {
             rows.push(nothing("Nothing here"));
         }
-        let rows = cap_rows(rows, fit_rows(window, 350., 54.), 54.);
         let left = list_panel(
             "ni-list",
             ("Queue", YELLOW),
@@ -417,7 +416,7 @@ impl Render for NightInbox {
                     }
                     if !it.steps.is_empty() {
                         body = body.child(label("PLAN", MIST));
-                        for (k, s) in it.steps.iter().take(6).enumerate() {
+                        for (k, s) in it.steps.iter().enumerate() {
                             body = body.child(entry(format!("{}  {s}", k + 1)));
                         }
                     }
@@ -428,7 +427,7 @@ impl Render for NightInbox {
                 }
                 Side::Files => {
                     body = body.child(label(format!("FILES CHANGED · {}", it.files.len()), MIST));
-                    for f in it.files.iter().take(12) {
+                    for f in &it.files {
                         body = body.child(code(f, MIST));
                     }
                 }
@@ -467,6 +466,11 @@ impl Render for NightInbox {
                 .child(section("Inbox", CYAN, None))
                 .child(nothing("Nothing waits for you."));
         }
+        menu.push(
+            menu_tab("ni-full", "Full inbox ›", None, YELLOW, false)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(NightEvent::Full)))
+                .into_any_element(),
+        );
         screen(
             "Inbox",
             sub,
@@ -594,7 +598,7 @@ fn step_word(s: StepState) -> &'static str {
 }
 
 impl Render for NightTasks {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (autopilot, queued_n) = self
             .model
             .read(cx)
@@ -695,7 +699,6 @@ impl Render for NightTasks {
         if rows.is_empty() {
             rows.push(nothing("No task here"));
         }
-        let mut rows = cap_rows(rows, fit_rows(window, 350., 54.), 54.);
         // The totals fill the room under the list.
         let all: Vec<Task> = [
             TaskTab::Queued,
@@ -706,7 +709,7 @@ impl Render for NightTasks {
         .into_iter()
         .flat_map(|t| self.of(t))
         .collect();
-        let spend: f64 = all.iter().map(|t| t.cost).sum();
+        let spend: f64 = all.iter().map(|t| t.cost).sum::<f64>() + 0.0;
         let asking = all.iter().filter(|t| t.waiting_for.is_some()).count();
         rows.push(
             div()
@@ -899,6 +902,11 @@ impl Render for NightTasks {
                 .child(section("Task", CYAN, None))
                 .child(nothing("No task here."));
         }
+        menu.push(
+            menu_tab("nt-full", "Full tasks ›", None, YELLOW, false)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(NightEvent::Full)))
+                .into_any_element(),
+        );
         screen(
             "Tasks",
             sub,
@@ -946,7 +954,7 @@ impl NightRepos {
 }
 
 impl Render for NightRepos {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(war) = self.model.read(cx).war.clone() else {
             return screen(
                 "Repos",
@@ -1015,7 +1023,7 @@ impl Render for NightRepos {
         }
         let counts = war.counts();
         let sub = format!(
-            "{} codebases · {} live sessions · {} wait for you",
+            "{} repos · {} live sessions · {} wait for you",
             war.codebases.len(),
             counts.live,
             counts.needs_you
@@ -1045,12 +1053,11 @@ impl Render for NightRepos {
             );
         }
         if rows.is_empty() {
-            rows.push(nothing("No codebase here"));
+            rows.push(nothing("No repo here"));
         }
-        let rows = cap_rows(rows, fit_rows(window, 350., 54.), 54.);
         let left = list_panel(
             "nr-list",
-            ("Codebases", YELLOW),
+            ("Repos", YELLOW),
             format!("{} shown", shown.len()),
             rows,
         );
@@ -1066,7 +1073,7 @@ impl Render for NightRepos {
                 .filter(|s| s.codebase == c.id && s.state.is_live())
                 .collect();
             right = right.child(section(
-                "Codebase",
+                "Repo",
                 CYAN,
                 Some(format!("{} worktrees", c.worktrees)),
             ));
@@ -1088,7 +1095,7 @@ impl Render for NightRepos {
                 )
                 .child(code(&c.path, MIST))
                 .child(label(format!("PARTS · {}", c.parts.len()), MIST));
-            for p in c.parts.iter().take(6) {
+            for p in &c.parts {
                 body = body.child(entry(format!("{} · {}", p.name, p.paths.join(", "))));
             }
             let commits = self.model.update(cx, |m, cx| m.commits_of(&c.id, cx));
@@ -1115,7 +1122,7 @@ impl Render for NightRepos {
                 }
             }
             body = body.child(label(format!("LIVE SESSIONS · {}", sessions.len()), MIST));
-            for (k, s) in sessions.iter().take(6).enumerate() {
+            for (k, s) in sessions.iter().enumerate() {
                 let id = s.id.clone();
                 let now_line = format!("{} · {}", super::neon_focus::doing_line(s), s.provider);
                 body = body.child(
@@ -1131,13 +1138,7 @@ impl Render for NightRepos {
                     })),
                 );
             }
-            if sessions.len() > 6 {
-                body = body.child(label(
-                    format!("+{} more live sessions", sessions.len() - 6),
-                    MIST,
-                ));
-            }
-            let spend: f64 = sessions.iter().map(|s| s.cost).sum();
+            let spend: f64 = sessions.iter().map(|s| s.cost).sum::<f64>() + 0.0;
             let tokens: u64 = sessions.iter().map(|s| s.tokens).sum();
             body = body.child(label("WORK HERE", MIST)).child(entry(format!(
                 "${spend:.2} · {} tok · {} worktrees · {}",
@@ -1160,9 +1161,14 @@ impl Render for NightRepos {
                 .child(body);
         } else {
             right = right
-                .child(section("Codebase", CYAN, None))
-                .child(nothing("Pick a codebase."));
+                .child(section("Repo", CYAN, None))
+                .child(nothing("Pick a repo."));
         }
+        menu.push(
+            menu_tab("nr-full", "Full repos ›", None, YELLOW, false)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(NightEvent::Full)))
+                .into_any_element(),
+        );
         screen(
             "Repos",
             sub,
@@ -1520,7 +1526,7 @@ impl Render for NightSettings {
             (Section::Looks, "Looks"),
             (Section::Autopilot, "Autopilot"),
             (Section::Providers, "Providers"),
-            (Section::Devices, "Devices"),
+            (Section::Devices, "Phones"),
             (Section::Notifications, "Notifications"),
         ] {
             menu.push(
@@ -1541,10 +1547,10 @@ impl Render for NightSettings {
                 .into_any_element(),
             );
         }
-        // The rest (daemons, display, account) lives in the full settings screen.
+        // The rest (computers, display, account) lives in the full settings screen.
         menu.push(
-            menu_tab("ns-tab-Other", "Daemons and account ›", None, MIST, false)
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(NightEvent::AllSettings)))
+            menu_tab("ns-tab-Other", "All settings ›", None, MIST, false)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(NightEvent::Full)))
                 .into_any_element(),
         );
         menu.push(
@@ -1622,7 +1628,7 @@ impl Render for NightSettings {
                         if active { CYAN } else { MIST },
                     ))
                     .child(label(
-                        "A look replaces the frame, the colors and the fonts of every screen. The choice is saved in the settings of the daemon.",
+                        "A look replaces the frame, the colors and the fonts of every screen. The choice is saved.",
                         MIST,
                     ));
                 if !active {
@@ -1805,7 +1811,7 @@ impl Render for NightSettings {
                 }
             }
             Section::Devices => {
-                left_title = "Paired devices";
+                left_title = "Paired phones";
                 let devices: Vec<aivory_protocol::Device> = self
                     .view
                     .as_ref()
@@ -1826,9 +1832,9 @@ impl Render for NightSettings {
                 }
                 if rows.is_empty() {
                     rows.push(nothing(if self.view.is_some() {
-                        "No device is paired"
+                        "No phone is paired"
                     } else {
-                        "Loading the devices"
+                        "Loading the phones"
                     }));
                 }
                 let mut body = detail_body("ns-body")
@@ -1965,15 +1971,15 @@ impl Shell {
             match event {
                 NightEvent::OpenSession(id) => this.open_session(id, cx),
                 NightEvent::PairPhone => this.open_pairing(cx),
-                NightEvent::AllSettings => {
-                    this.bridge_full_settings = true;
+                NightEvent::Full => {
+                    this.bridge_full = true;
                     cx.notify();
                 }
             }
         }
         let model = self.model.clone();
         match self.screen.clone() {
-            Screen::Inbox => {
+            Screen::Inbox if !self.bridge_full => {
                 if self.night_screens.inbox.is_none() {
                     let v = cx.new(|cx| NightInbox::new(model, cx));
                     let sub = cx.subscribe(&v, |t, _, e: &NightEvent, cx| handle(t, e, cx));
@@ -1984,7 +1990,7 @@ impl Shell {
                     .as_ref()
                     .map_or(content, |(v, _)| v.clone().into_any_element())
             }
-            Screen::Tasks => {
+            Screen::Tasks if !self.bridge_full => {
                 if self.night_screens.tasks.is_none() {
                     let v = cx.new(|cx| NightTasks::new(model, cx));
                     let sub = cx.subscribe(&v, |t, _, e: &NightEvent, cx| handle(t, e, cx));
@@ -1995,7 +2001,7 @@ impl Shell {
                     .as_ref()
                     .map_or(content, |(v, _)| v.clone().into_any_element())
             }
-            Screen::Repos => {
+            Screen::Repos if !self.bridge_full => {
                 if self.night_screens.repos.is_none() {
                     let v = cx.new(|cx| NightRepos::new(model, cx));
                     let sub = cx.subscribe(&v, |t, _, e: &NightEvent, cx| handle(t, e, cx));
@@ -2006,7 +2012,7 @@ impl Shell {
                     .as_ref()
                     .map_or(content, |(v, _)| v.clone().into_any_element())
             }
-            Screen::Settings if !self.bridge_full_settings => {
+            Screen::Settings if !self.bridge_full => {
                 if self.night_screens.settings.is_none() {
                     let v = cx.new(|cx| NightSettings::new(model, cx));
                     let sub = cx.subscribe(&v, |t, _, e: &NightEvent, cx| handle(t, e, cx));
@@ -2017,24 +2023,23 @@ impl Shell {
                     .as_ref()
                     .map_or(content, |(v, _)| v.clone().into_any_element())
             }
-            Screen::Settings => {
+            screen @ (Screen::Inbox | Screen::Tasks | Screen::Repos | Screen::Settings) => {
+                let (title, sub, here) = match screen {
+                    Screen::Inbox => ("Inbox", "Every decision, with its chat", "Full inbox"),
+                    Screen::Tasks => ("Tasks", "The board, plans and schedules", "Full tasks"),
+                    Screen::Repos => ("Repos", "Every repo and worktree", "Full repos"),
+                    _ => ("Settings", "Every setting of the app", "All settings"),
+                };
                 let menu = vec![
-                    menu_tab("nf-set-back", "‹ Settings", None, YELLOW, false)
+                    menu_tab("nf-set-back", &format!("‹ {title}"), None, YELLOW, false)
                         .on_click(cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| {
-                            this.bridge_full_settings = false;
+                            this.bridge_full = false;
                             cx.notify();
                         }))
                         .into_any_element(),
-                    menu_tab("nf-set-all", "Daemons and account", None, YELLOW, true)
-                        .into_any_element(),
+                    menu_tab("nf-set-all", here, None, YELLOW, true).into_any_element(),
                 ];
-                framed(
-                    "Settings",
-                    "Every setting of the app".to_string(),
-                    (menu, Vec::new()),
-                    content,
-                )
-                .into_any_element()
+                framed(title, sub.to_string(), (menu, Vec::new()), content).into_any_element()
             }
             Screen::Session(id) => {
                 use super::neon_focus::{NightFocus, NightFocusEvent};

@@ -1566,7 +1566,7 @@ impl WarRoomScreen {
         };
 
         // The data block: real values only.
-        let cost: f64 = scope.iter().map(|p| p.cost).sum();
+        let cost: f64 = scope.iter().map(|p| p.cost).sum::<f64>() + 0.0;
         let oldest = scope
             .iter()
             .filter(|p| waits(p))
@@ -1777,12 +1777,25 @@ impl WarRoomScreen {
             // The header is a solid black panel: the map shows only at the edges, never under
             // the header text.
             .child(spot(166., 0., 1440. + dx - 166., 234.).bg(rgb(BG)))
-            .child(div().absolute().left(px(248.)).top(px(16.)).child(tag(text(
-                28.,
-                36.,
-                if red { RED } else { OR },
-                head,
-            ))))
+            .child(
+                // The counts open the list of all sessions.
+                div()
+                    .absolute()
+                    .left(px(248.))
+                    .top(px(16.))
+                    .flex()
+                    .items_end()
+                    .gap(px(24.))
+                    .child(crate::roster::more(
+                        "planet-head",
+                        div().child(tag(text(28., 36., if red { RED } else { OR }, head))),
+                    ))
+                    .children(crate::fleet::entry(
+                        "planet-computers",
+                        self.model.read(cx),
+                        |t| div().child(tag(text(16., 26., PK, t.to_uppercase()))),
+                    )),
+            )
             .child(block)
             .child({
                 // The title lives right of the data block and never reaches it. It steps down
@@ -1913,14 +1926,17 @@ impl WarRoomScreen {
         if let Some(q) = ask
             && a.controlled
         {
-            let mut row = div().relative().mt(px(20.)).h(px(62.));
+            // Three answers in a row; more answers get more rows.
+            let rows = q.options.len().div_ceil(3).max(1);
+            let mut row = div().relative().mt(px(20.)).h(px(rows as f32 * 70. - 8.));
             let colors = [PE, SA, PK];
-            let n = q.options.len().clamp(1, 3);
-            for (k, o) in q.options.iter().take(3).enumerate() {
+            for (k, o) in q.options.iter().enumerate() {
                 let id = a.id.clone();
+                let n = (q.options.len() - k / 3 * 3).min(3);
                 let w = 482. / n as f32 - 6.;
+                let (x, y) = ((k % 3) as f32 * (w + 8.), (k / 3) as f32 * 70.);
                 row = row.child(
-                    spot(k as f32 * (w + 8.), 0., w, 62.)
+                    spot(x, y, w, 62.)
                         .id(("pl-ans", k))
                         .flex()
                         .justify_end()
@@ -1928,9 +1944,9 @@ impl WarRoomScreen {
                         .pr(px(22.))
                         .pb(px(8.))
                         .rounded(px(31.))
-                        .bg(rgb(colors[k]))
+                        .bg(rgb(colors[k % 3]))
                         .cursor_pointer()
-                        .hover(move |s| s.bg(rgb(lit(colors[k]))))
+                        .hover(move |s| s.bg(rgb(lit(colors[k % 3]))))
                         .on_click(cx.listener(move |t, _, _, cx| t.planet_answer(&id, k, cx)))
                         .child(text(
                             18.,

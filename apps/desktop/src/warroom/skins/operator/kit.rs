@@ -150,6 +150,8 @@ pub fn ts(size: f32) -> gpui::Pixels {
 /// bottom; a scroll up by the owner stops it, a scroll back to the bottom starts it again.
 #[derive(Default)]
 pub struct Follow {
+    /// The session on the screen, for [`Follow::session`].
+    of: String,
     last_max: f32,
     loose: bool,
 }
@@ -159,6 +161,17 @@ impl Follow {
     pub fn reset(&mut self) {
         self.loose = false;
         self.last_max = -1.;
+    }
+
+    /// [`Follow::update`] for the chat of a session: another session starts at its newest line.
+    pub fn session(&mut self, id: &str, handle: &gpui::ScrollHandle) {
+        if self.of != id {
+            self.of = id.to_string();
+            self.reset();
+            handle.scroll_to_bottom();
+        } else {
+            self.update(handle);
+        }
     }
 
     /// Call once per frame with the handle of the scroll area.

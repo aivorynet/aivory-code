@@ -29,8 +29,8 @@ pub enum BridgeEvent {
     /// Open the pairing card of the full settings screen.
     PairPhone,
     OpenSession(String),
-    /// The full Settings screen.
-    AllSettings,
+    /// The full version of the screen on view.
+    Full,
 }
 
 /// The lit tab.
@@ -368,7 +368,7 @@ fn look_card(look: aivory_protocol::Look) -> (&'static str, &'static str, [u32; 
             [0x00FF66, 0x0A8F3C, 0x2A6CFF, 0x0B1F3A, 0xFFFFFF],
         ),
         Look::Neon => (
-            "A neon city: one district per codebase, one tower per session, HUD panels on top.",
+            "A neon city: one district per repo, one tower per session, HUD panels on top.",
             "Rajdhani 14 · 16 · 22 · 36",
             [0xFF2A6D, 0x05D9E8, 0xD1F7FF, 0x01012B, 0xF9C80E],
         ),
@@ -383,12 +383,12 @@ fn look_card(look: aivory_protocol::Look) -> (&'static str, &'static str, [u32; 
             [0x7FE3FF, 0xA48BFF, 0xFFA45C, 0x8B97A8, 0x0B1220],
         ),
         Look::Tactical => (
-            "A radar: sectors per codebase, blips per session, phosphor green, white for orders.",
+            "A radar: sectors per repo, blips per session, phosphor green, white for orders.",
             "B612 12 · 14 · 18 · 32",
             [0x39FF6A, 0x0F5A2A, 0xFFFFFF, 0x081A0E, 0x7A9A84],
         ),
         Look::Command => (
-            "A command console: units per codebase on a map, a command sidebar, amber for a wait.",
+            "A command console: units per repo on a map, a command sidebar, amber for a wait.",
             "Saira Condensed 12 · 16 · 22 · 40",
             [0x9BCB5B, 0xFFB800, 0xF06A55, 0x555D42, 0x101309],
         ),
@@ -793,6 +793,11 @@ impl Render for BridgeInbox {
                         cx.emit(BridgeEvent::OpenSession(id.clone()));
                     }
                 }))
+                .into_any_element(),
+        );
+        left_tabs.push(
+            tab("li-full", "Full inbox ›", SA, false)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(BridgeEvent::Full)))
                 .into_any_element(),
         );
         island(
@@ -1216,8 +1221,10 @@ impl Render for BridgeTasks {
                         );
                     }
                     if t.sessions.len() > fit {
-                        right =
-                            right.child(th(format!("+{} more sessions", t.sessions.len() - fit)));
+                        right = right.child(crate::roster::more(
+                            "rt-more",
+                            th(format!("+{} more sessions ›", t.sessions.len() - fit)),
+                        ));
                     }
                 }
             }
@@ -1258,6 +1265,11 @@ impl Render for BridgeTasks {
                         cx.emit(BridgeEvent::OpenSession(id.clone()));
                     }
                 }))
+                .into_any_element(),
+        );
+        left_tabs.push(
+            tab("lt-full", "Full tasks ›", SA, false)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(BridgeEvent::Full)))
                 .into_any_element(),
         );
         island(
@@ -1312,7 +1324,7 @@ impl Render for BridgeRepos {
                     left_color: PK,
                     left_tabs: Vec::new(),
                     left: big("No data yet").into_any_element(),
-                    right_title: "Codebase".into(),
+                    right_title: "Repo".into(),
                     right_tabs: Vec::new(),
                     right: div().into_any_element(),
                 },
@@ -1365,11 +1377,7 @@ impl Render for BridgeRepos {
             );
         }
         let stats = vec![
-            (
-                "Codebases".to_string(),
-                war.codebases.len().to_string(),
-                TXT,
-            ),
+            ("Repos".to_string(), war.codebases.len().to_string(), TXT),
             (
                 "Live sessions".to_string(),
                 war.counts().live.to_string(),
@@ -1393,7 +1401,7 @@ impl Render for BridgeRepos {
         let mut left = div()
             .flex()
             .flex_col()
-            .child(sec("Codebases · click to show").mb(px(12.)));
+            .child(sec("Repos · click to show").mb(px(12.)));
         // Whole rows only (60 px each); a "+N more" line (24 px) when they do not all fit.
         let left_h = body_h(art) - 40.;
         const ROW_H: f32 = 48.;
@@ -1476,7 +1484,13 @@ impl Render for BridgeRepos {
                 );
             }
             if c.parts.len() > 1 {
-                right = right.child(th(format!("+{} more parts", c.parts.len() - 1)));
+                right = right.child(
+                    th(format!("+{} more parts ›", c.parts.len() - 1))
+                        .id("rr-parts")
+                        .cursor_pointer()
+                        .hover(|s| s.text_color(rgb(TXT)))
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(BridgeEvent::Full))),
+                );
             }
             let commits = self.model.update(cx, |m, cx| m.commits_of(&c.id, cx));
             let commits: Vec<_> = commits.into_iter().take(3).collect();
@@ -1547,7 +1561,10 @@ impl Render for BridgeRepos {
             }
             right = right.child(slist);
             if sessions.len() > rows {
-                right = right.child(th(format!("+{} more sessions", sessions.len() - rows)));
+                right = right.child(crate::roster::more(
+                    "rr-more",
+                    th(format!("+{} more sessions ›", sessions.len() - rows)),
+                ));
             }
         }
         let right_tabs = vec![
@@ -1560,6 +1577,11 @@ impl Render for BridgeRepos {
                 }))
                 .into_any_element(),
         ];
+        left_tabs.push(
+            tab("lr-full", "Full repos ›", SA, false)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(BridgeEvent::Full)))
+                .into_any_element(),
+        );
         island(
             art,
             Island {
@@ -1568,7 +1590,7 @@ impl Render for BridgeRepos {
                 left_color: PK,
                 left_tabs,
                 left: left.into_any_element(),
-                right_title: "Codebase".into(),
+                right_title: "Repo".into(),
                 right_tabs,
                 right: right.into_any_element(),
             },
@@ -1647,7 +1669,7 @@ impl Render for BridgeSettings {
         // "All settings": the full settings screen (providers, devices, machines, notifications).
         left_tabs.push(
             tab("ls-tab-Other", "All settings ›", PK, false)
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(BridgeEvent::AllSettings)))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(BridgeEvent::Full)))
                 .into_any_element(),
         );
         left_tabs.push(

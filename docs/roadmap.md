@@ -1,6 +1,6 @@
 # Roadmap
 
-Status on 2026-11-07.
+Status on 2026-11-07; "Later" on 2026-12-23.
 Legend: done, in progress, open.
 
 ## Steps
@@ -44,6 +44,19 @@ The first version does not contain:
 - Team services: a hub, shared claims, and a team inbox, if companies ask for them.
 - Language packs, project templates, and the Genie upgrade (`packs/`, `templates/`,
   `plugins/genie/`).
+
+## Later
+
+Ideas of 2026-12-23. None is planned for a release.
+
+- A manager chat that steers the other sessions.
+- A live status on the lock screen of the phone.
+- Full-text search in the transcripts.
+- A switch to another account at a usage limit.
+- Cleanup of old worktrees.
+- Voice calls with agents.
+- One set of list screens for all looks. Today each look has its own.
+- `jiff` in place of `chrono`, which has no maintainer now.
 
 ## Open live work
 

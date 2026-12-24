@@ -601,31 +601,33 @@ impl InboxScreen {
             )
             .child(div().flex_1())
             .child(seg)
-            .child(
-                div()
-                    .id("snooze-all")
-                    .h(px(32.))
-                    .px(px(12.))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .rounded(tk().r_button)
-                    .border_1()
-                    .border_color(rgba(tk().line_2))
-                    .text_size(crate::ui::ts(crate::theme::T_BODY))
-                    .whitespace_nowrap()
-                    .cursor_pointer()
-                    .hover(|s| s.border_color(rgb(tk().ink)))
-                    .when(ui::irix(), |d| {
-                        d.rounded(px(0.))
-                            .border_0()
-                            .bg(rgb(0xC8C8C8))
-                            .text_color(rgb(0x111111))
-                    })
-                    .when(ui::irix(), |d| ui::bevel_edges(true, d))
-                    .on_click(cx.listener(|this, _, _, cx| this.snooze_all(cx)))
-                    .child(format!("Snooze all for {SNOOZE_MINUTES} min")),
-            )
+            .when(!items.is_empty(), |d| {
+                d.child(
+                    div()
+                        .id("snooze-all")
+                        .h(px(32.))
+                        .px(px(12.))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .rounded(tk().r_button)
+                        .border_1()
+                        .border_color(rgba(tk().line_2))
+                        .text_size(crate::ui::ts(crate::theme::T_BODY))
+                        .whitespace_nowrap()
+                        .cursor_pointer()
+                        .hover(|s| s.border_color(rgb(tk().ink)))
+                        .when(ui::irix(), |d| {
+                            d.rounded(px(0.))
+                                .border_0()
+                                .bg(rgb(0xC8C8C8))
+                                .text_color(rgb(0x111111))
+                        })
+                        .when(ui::irix(), |d| ui::bevel_edges(true, d))
+                        .on_click(cx.listener(|this, _, _, cx| this.snooze_all(cx)))
+                        .child(format!("Snooze all for {SNOOZE_MINUTES} min")),
+                )
+            })
     }
 
     /// One card of the list; a done card is dimmed and shows the result.
@@ -999,7 +1001,7 @@ impl InboxScreen {
                         .when(primary, |d| {
                             d.bg(rgb(tk().primary))
                                 .border_color(rgb(tk().primary))
-                                .text_color(rgb(tk().card))
+                                .text_color(rgb(crate::ui::on_primary()))
                                 .font_weight(FontWeight::MEDIUM)
                                 .hover(|s| s.bg(rgb(tk().primary_hover)))
                         })
@@ -1163,7 +1165,11 @@ impl InboxScreen {
                             .child(ui::icon(
                                 "icons/send.svg",
                                 14.,
-                                rgb(if ui::irix() { 0x111111 } else { tk().card }),
+                                rgb(if ui::irix() {
+                                    0x111111
+                                } else {
+                                    ui::on_primary()
+                                }),
                             )),
                     ),
             );
@@ -1549,6 +1555,9 @@ fn header_text(items: &[InboxItem], now: UnixMs) -> String {
         .map(|i| wait_minutes(i.since, now))
         .max()
         .map_or_else(|| "—".to_string(), wait_text);
+    if items.is_empty() {
+        return "nothing waits".into();
+    }
     format!("{} open · oldest waits {oldest}", items.len())
 }
 
@@ -1866,7 +1875,7 @@ mod tests {
             item("b", InboxKind::Review, 12),
         ];
         assert_eq!(header_text(&items, NOW), "2 open · oldest waits 12 min");
-        assert_eq!(header_text(&[], NOW), "0 open · oldest waits —");
+        assert_eq!(header_text(&[], NOW), "nothing waits");
     }
 
     #[test]

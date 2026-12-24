@@ -9,7 +9,7 @@ use std::str::FromStr;
 use iroh::endpoint::presets;
 use iroh::{Endpoint, EndpointAddr, PublicKey, RelayMode, RelayUrl, SecretKey};
 
-use crate::{ALPN, LinkError, MESH_ALPN};
+use crate::{ALPN, LinkError, MESH_ALPN, WORK_ALPN};
 
 /// Which relay an endpoint uses.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -86,13 +86,46 @@ pub struct EndpointConfig {
     pub accept: bool,
 }
 
+/// Name the self-assigned addresses (169.254.x.x) of this machine to the peers, and give them
+/// back. Two machines on one cable without a router have only such addresses, and iroh leaves
+/// them out. The endpoint keeps an address that it has already.
+pub async fn add_link_local(endpoint: &Endpoint) -> Vec<SocketAddr> {
+    let Some(port) = endpoint
+        .bound_sockets()
+        .iter()
+        .find(|a| a.is_ipv4() && a.ip().is_unspecified())
+        .map(SocketAddr::port)
+    else {
+        return Vec::new();
+    };
+    let state = netwatch::interfaces::State::new().await;
+    let mut out = Vec::new();
+    for net in state
+        .interfaces
+        .values()
+        .filter(|i| i.is_up())
+        .flat_map(netwatch::interfaces::Interface::addrs)
+    {
+        if let std::net::IpAddr::V4(ip) = net.addr()
+            && ip.is_link_local()
+        {
+            let addr = SocketAddr::new(ip.into(), port);
+            endpoint.add_external_addr(addr).await;
+            out.push(addr);
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// Bind the endpoint.
 pub async fn bind(config: EndpointConfig) -> Result<Endpoint, LinkError> {
     let mut builder = Endpoint::builder(presets::Minimal)
         .secret_key(config.secret)
         .relay_mode(config.relay.mode()?);
     if config.accept {
-        builder = builder.alpns(vec![ALPN.to_vec(), MESH_ALPN.to_vec()]);
+        builder = builder.alpns(vec![ALPN.to_vec(), MESH_ALPN.to_vec(), WORK_ALPN.to_vec()]);
     }
     if let Some(addr) = config.bind {
         builder = builder

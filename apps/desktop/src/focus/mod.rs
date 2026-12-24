@@ -476,6 +476,7 @@ impl FocusScreen {
         let Some(text) = self.message(cx) else { return };
         let prefs = self.controls.current(&pane);
         if let Some(ask) = &pane.ask {
+            let text = self.tools.answer(text);
             self.answer(&pane.id, &ask.id, None, Some(text), cx);
         } else {
             let images = self.tools.images();

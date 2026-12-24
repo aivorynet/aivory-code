@@ -35,6 +35,17 @@ pub struct Help {
 pub enum Kind {
     Failure,
     Info,
+    /// The rating request: it stays until the user answers.
+    Review,
+    /// The question about the start at sign-in: it stays until the user answers.
+    Start,
+}
+
+impl Kind {
+    /// A question stays on screen until the user answers it.
+    pub fn stays(self) -> bool {
+        matches!(self, Self::Review | Self::Start)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -68,6 +79,15 @@ impl Draft {
             text: text.into(),
             help: None,
         }
+    }
+}
+
+/// The question about the start at sign-in. The app asks it once.
+pub fn start_with_system() -> Draft {
+    Draft {
+        kind: Kind::Start,
+        text: "Start AIVory Code when you sign in? It waits in the tray.".to_string(),
+        help: None,
     }
 }
 
@@ -119,6 +139,30 @@ pub fn action_name(method: &str) -> &str {
         "settings/importClaude" => "Import",
         "daemon/restart" => "Restart",
         "daemon/scale" => "Scale",
+        "session/mode" => "Change the mode",
+        "session/history" => "Load the chat",
+        "session/diff" => "Load the changes",
+        "session/dispatch" => "Start the work",
+        "session/continueAtReset" => "Continue at the reset",
+        "warroom/snapshot" => "Load the sessions",
+        "inbox/list" => "Load the inbox",
+        "tasks/list" => "Load the tasks",
+        "tasks/start" => "Start the task",
+        "schedules/list" => "Load the schedules",
+        "repos/list" => "Load the repos",
+        "settings/get" => "Load the settings",
+        "devices/pair" => "Make a pairing code",
+        "devices/remove" => "Remove the phone",
+        "peers/list" => "Load the computers",
+        "peers/invite" => "Invite a computer",
+        "peers/join" => "Join",
+        "peers/remove" => "Remove the computer",
+        "peers/right" => "Save what the computer may do",
+        "work/list" => "Load the commands",
+        "work/start" => "Run the command",
+        "work/stop" => "Stop the command",
+        "work/log" => "Load the log",
+        "work/forget" => "Remove the command",
         other => other,
     }
 }
@@ -131,13 +175,13 @@ pub fn reason(err: &anyhow::Error) -> String {
             code::SESSION_NOT_FOUND => "The session no longer exists.".to_string(),
             code::STALE_ASK => "The question is no longer open.".to_string(),
             code::NOT_AVAILABLE => {
-                format!("This daemon cannot do that. {}", sentence(&rpc.message))
+                format!("This is not available here. {}", sentence(&rpc.message))
             }
             _ => sentence(&rpc.message),
         };
     }
     if err.downcast_ref::<std::io::Error>().is_some() {
-        return "The daemon does not answer.".to_string();
+        return "The background service does not answer.".to_string();
     }
     sentence(&format!("{err:#}"))
 }
@@ -201,7 +245,7 @@ mod tests {
         );
         assert_eq!(
             reason(&rpc(code::NOT_AVAILABLE, "needs the live engine")),
-            "This daemon cannot do that. Needs the live engine."
+            "This is not available here. Needs the live engine."
         );
     }
 
@@ -215,7 +259,7 @@ mod tests {
     #[test]
     fn a_broken_pipe_says_the_daemon_is_silent() {
         let io = anyhow::Error::new(std::io::Error::other("pipe closed"));
-        assert_eq!(reason(&io), "The daemon does not answer.");
+        assert_eq!(reason(&io), "The background service does not answer.");
     }
 
     #[test]

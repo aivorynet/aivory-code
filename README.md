@@ -24,6 +24,7 @@
 AIVory Code is a local-first control room for coding agents. It shows the sessions of Claude Code,
 Codex CLI, and Gemini CLI on one screen. You see which agent works, which agent waits for an
 answer, and which agent has an error. You answer from the desktop app. A phone app is coming soon.
+The app can start with the system and stay in the tray. It tells you when an agent needs you.
 
 A Rust daemon (`aivoryd`) reads the native session stores and runs the agent CLIs that you
 already have. The desktop app is a client of this daemon.
@@ -103,6 +104,12 @@ features). Make your own and share it:
 - The format is in [ADR 0024](docs/adr/0024-theme-packages.md). Your feedback is welcome.
 - Use original art, or art with a free license, and put the license file next to it.
 - Add it to the [theme registry](https://github.com/aivorynet/aivory-themes) with a pull request.
+
+## Several computers
+
+Run agents and commands on another of your computers, without SSH. A new session has the choice
+**Run on**; a command takes one line:
+`aivoryd run -- cargo test`. See [docs/computers.md](docs/computers.md).
 
 ## Parts
 

@@ -362,6 +362,7 @@
     }
   ],
   "autopilot": {
+    "continueAfterLimit": false,
     "maxPerCodebase": 4,
     "maxRunning": 14,
     "on": true,

@@ -12,6 +12,7 @@ use aivory_protocol::{Pane, SessionState, WarRoom};
 use gpui::{AnyElement, Context, Window};
 
 use super::common::{Painter, TextCache, asks, clip, part_of};
+use crate::fleet::Place as _;
 use crate::warroom::WarRoomScreen;
 
 /// A rectangle `[x, y, w, h]` in window pixels.
@@ -33,6 +34,8 @@ pub(super) struct Contact {
     pub id: String,
     pub title: String,
     pub codebase: String,
+    /// The codebase, with the computer when it is another one.
+    pub place: String,
     pub state: SessionState,
     pub tokens: u64,
     /// Minutes since the session last changed its state.
@@ -127,6 +130,7 @@ pub(super) fn contacts(st: &HudState, war: &WarRoom) -> (Vec<Contact>, Vec<Strin
                     clip(&s.title, 30)
                 },
                 codebase: s.codebase.clone(),
+                place: s.place(),
                 state: s.state,
                 tokens: s.tokens,
                 minutes: (war.now - s.since).max(0) as f32 / 60_000.,

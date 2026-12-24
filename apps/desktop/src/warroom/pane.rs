@@ -20,6 +20,7 @@ use gpui::{
 use super::{BodyKey, ComposerMenu, Overlay, WarRoomEvent, WarRoomScreen};
 use crate::compose;
 use crate::console::{Frame, Hooks, Style};
+use crate::fleet::Place as _;
 use crate::theme::*;
 use crate::ui;
 
@@ -363,7 +364,7 @@ impl WarRoomScreen {
                     .flex_none()
                     .whitespace_nowrap()
                     .text_color(rgba(t.text))
-                    .child(format!("{} / {}", pane.codebase, pane.part)),
+                    .child(format!("{} / {}", pane.place(), pane.part)),
             )
             .child(
                 div()

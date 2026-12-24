@@ -351,6 +351,8 @@ fn pane(seed: &Seed) -> (Pane, Vec<Line>) {
         },
         task: seed.task.map(s),
         machine: None,
+        limit: None,
+        native: None,
     };
     (pane, lines)
 }
@@ -958,6 +960,7 @@ fn tasks(panes: &[Pane]) -> Vec<Task> {
                 started: t.started.map(ago),
                 cost: t.cost,
                 sessions,
+                node: None,
                 gates: if t.gates.is_empty() {
                     default_gates()
                 } else {
@@ -1169,6 +1172,8 @@ fn settings_view() -> SettingsView {
             pinned: Vec::new(),
             coffee_reminder: true,
             start_with_system: false,
+            app: AppPrefs::default(),
+            jobs: crate::work::JobPrefs::default(),
         },
         providers: vec![
             provider("claude", "Claude Code", "C", "subscription · Max · signed in", ProviderStatus::Connected, &["opus-5.5", "sonnet-5.5", "haiku-5.5"]),
@@ -1178,7 +1183,7 @@ fn settings_view() -> SettingsView {
             provider("goose", "Goose", "G", "ACP agent · local", ProviderStatus::Acp, &["goose-1.9"]),
         ],
         daemons: vec![
-            Daemon { id: s("desktop"), name: s("desktop · this machine"), kind: DaemonKind::Local, detail: s("aivoryd 0.9.2 · Windows 11"), sessions: 14, running: true },
+            Daemon { id: s("desktop"), name: s("desktop · this computer"), kind: DaemonKind::Local, detail: s("aivoryd 0.9.2 · Windows 11"), sessions: 14, running: true },
             Daemon { id: s("build-01"), name: s("build-01"), kind: DaemonKind::Ssh, detail: s("ssh pp@build-01 · aivoryd 0.9.2"), sessions: 5, running: true },
             Daemon { id: s("runner-eu"), name: s("runner-eu"), kind: DaemonKind::Cloud, detail: s("cloud runner · eu-central"), sessions: 2, running: true },
         ],

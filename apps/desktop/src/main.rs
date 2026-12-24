@@ -8,6 +8,7 @@
 
 mod actions;
 mod assets;
+mod away;
 mod block;
 mod bridge_focus;
 mod bridge_kit;
@@ -21,8 +22,10 @@ mod commits;
 mod complete;
 mod compose;
 mod compose_controls;
+mod computers;
 mod console;
 mod daemon;
+mod fleet;
 mod focus;
 mod forms;
 mod holo_focus;
@@ -31,14 +34,18 @@ mod holo_lens;
 mod holo_screens;
 mod inbox;
 mod lens;
+mod life;
 mod look;
 mod media;
 mod model;
 mod new_session;
 mod notice;
+mod notify;
 mod overlay_style;
 mod radar;
 mod repos;
+mod review;
+mod roster;
 mod rts;
 mod session_console;
 mod settings;
@@ -52,15 +59,17 @@ mod tasks;
 mod terminal;
 mod theme;
 mod themed;
+mod tray;
 mod ui;
 mod vtext;
 mod warroom;
+mod whole;
 
 use std::process::ExitCode;
 
 use aivoryd::Endpoint;
 use clap::Parser;
-use gpui::{App, AppContext, Bounds, WindowBounds, WindowOptions, px, size};
+use gpui::{App, AppContext};
 
 #[derive(Parser, Debug)]
 #[command(name = "aivory", version, about = "AIVory Code desktop app")]
@@ -77,6 +86,9 @@ struct Cli {
     /// Redraw every frame and log the frame rate to stderr
     #[arg(long)]
     fps: bool,
+    /// Start in the tray, with no window (the entry at sign-in uses it)
+    #[arg(long)]
+    background: bool,
     /// Open the window without focus, outside all monitors (screenshot runs that must not
     /// disturb the user). Use it with `--demo`.
     #[arg(long)]
@@ -91,6 +103,14 @@ struct Cli {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    // A demo and a screenshot run must not touch the app that the user works with: they have
+    // no tray, no notifications and no single instance.
+    let real = !cli.demo && !cli.offscreen;
+    let guard = match real.then(|| life::single(&cli.endpoint, cli.background)) {
+        Some(life::Single::Second) => return ExitCode::SUCCESS,
+        Some(life::Single::First(listener)) => Some(listener),
+        Some(life::Single::Unknown) | None => None,
+    };
     let endpoint = match if cli.demo {
         daemon::start_demo()
     } else {
@@ -107,57 +127,42 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    gpui_platform::application()
+    let app = gpui_platform::application()
         .with_assets(assets::Assets)
-        .run(move |cx: &mut App| {
-            if let Err(e) = assets::load_fonts(cx) {
-                eprintln!("aivory: cannot load the bundled fonts: {e:#}");
-            }
-            // The text fields of the composers.
-            gpui_base::init(cx);
-            complete::init(cx);
-            // `AIVORY_WINDOW=900x640`: another window size for screenshot runs.
-            let (w, h) = std::env::var("AIVORY_WINDOW")
-                .ok()
-                .and_then(|v| {
-                    let (w, h) = v.split_once('x')?;
-                    Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
-                })
-                .unwrap_or((1440., 900.));
-            // `--offscreen`: the window opens without focus; a screenshot script moves it out of
-            // the screen at once. A window must start with its center on a display, or it gets
-            // a default size.
-            let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                focus: !cli.offscreen,
-                window_min_size: Some(size(px(360.), px(640.))),
-                app_id: Some("aivory-code".into()),
-                // `--fps` measures the real frame rate, also while the window is not focused.
-                inactive_frame_interval: if cli.fps {
-                    None
-                } else {
-                    WindowOptions::default().inactive_frame_interval
-                },
-                ..Default::default()
-            };
-            cx.open_window(options, |_, cx| {
-                let model = cx.new(|cx| {
-                    model::Model::new(
-                        endpoint,
-                        cli.stress,
-                        cli.fps,
-                        cli.demo_rich,
-                        cli.scroll_row,
-                        cx,
-                    )
-                });
-                cx.new(|cx| shell::Shell::new(model, cx))
-            })
-            .expect("cannot open the main window");
-            if !cli.offscreen {
-                cx.activate(true);
-            }
+        // The window can close while the app stays in the tray.
+        .with_quit_mode(gpui::QuitMode::Explicit);
+    // A click on the Dock icon of a Mac.
+    app.on_reopen(life::show);
+    app.run(move |cx: &mut App| {
+        if let Err(e) = assets::load_fonts(cx) {
+            eprintln!("aivory: cannot load the bundled fonts: {e:#}");
+        }
+        // The text fields of the composers.
+        gpui_base::init(cx);
+        complete::init(cx);
+        let model = cx.new(|cx| {
+            model::Model::new(
+                endpoint,
+                cli.stress,
+                cli.fps,
+                cli.demo_rich,
+                cli.scroll_row,
+                cx,
+            )
         });
+        life::start(
+            model,
+            life::Options {
+                real,
+                offscreen: cli.offscreen,
+                fps: cli.fps,
+            },
+            guard,
+            cx,
+        );
+        if !(real && cli.background) {
+            life::show(cx);
+        }
+    });
     ExitCode::SUCCESS
 }

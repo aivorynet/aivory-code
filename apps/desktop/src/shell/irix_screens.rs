@@ -711,7 +711,7 @@ impl IrixRepos {
             rows.push(
                 div()
                     .p(px(PAD))
-                    .child(note("No codebase yet. The Manage key adds one."))
+                    .child(note("No repo yet. The Manage key adds one."))
                     .into_any_element(),
             );
         }
@@ -733,7 +733,7 @@ impl IrixRepos {
             return detail_pane(
                 "ir-detail",
                 &self.scroll_detail,
-                div().child(note("Pick a codebase in the list.")),
+                div().child(note("Pick a repo in the list.")),
             );
         };
         let sessions: Vec<&Pane> = war
@@ -741,14 +741,14 @@ impl IrixRepos {
             .iter()
             .filter(|s| s.codebase == c.id && s.state.is_live())
             .collect();
-        let spend: f64 = sessions.iter().map(|s| s.cost).sum();
+        let spend: f64 = sessions.iter().map(|s| s.cost).sum::<f64>() + 0.0;
         let mut body = div().flex().flex_col().gap(px(20.));
         body = body
             .child(section(&c.id))
             .child(facts(vec![
                 ("Branch", c.branch.clone(), TEXT),
                 ("Worktrees", c.worktrees.to_string(), TEXT),
-                ("Daemon", c.daemon.clone(), TEXT),
+                ("Computer", c.daemon.clone(), TEXT),
                 ("Languages", c.languages.join(", "), TEXT),
                 ("Live sessions", sessions.len().to_string(), TEXT),
                 ("Spend now", format!("${spend:.2}"), TEXT),
@@ -805,7 +805,7 @@ impl IrixRepos {
             );
         }
         if c.parts.is_empty() {
-            parts = parts.child(note("This codebase has no part yet."));
+            parts = parts.child(note("This repo has no part yet."));
         }
         body = body.child(parts);
         // The recent commits.
@@ -901,10 +901,10 @@ impl IrixRepos {
 impl Render for IrixRepos {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let war = self.model.read(cx).war.clone();
-        let sub = war.as_ref().map_or("Waits for aivoryd".to_string(), |w| {
+        let sub = war.as_ref().map_or("Starting…".to_string(), |w| {
             let n = w.counts();
             format!(
-                "{} codebases · {} live sessions · {} waiting for you",
+                "{} repos · {} live sessions · {} waiting for you",
                 w.codebases.len(),
                 n.live,
                 n.needs_you

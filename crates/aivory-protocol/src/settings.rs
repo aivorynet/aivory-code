@@ -196,6 +196,39 @@ impl Default for LedgerPrefs {
     }
 }
 
+/// How the desktop app lives on the computer. The app reads these values; the daemon keeps them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppPrefs {
+    /// The close button keeps the app in the tray (the menu bar on a Mac). Off: it quits.
+    pub close_to_tray: bool,
+    /// The computer does not sleep while an agent works.
+    pub keep_awake: bool,
+    /// The global key that opens the oldest waiting session, for example `alt+shift+a`.
+    /// Empty: no key.
+    pub jump_key: String,
+    /// The app asked once if it starts with the system. It does not ask again.
+    pub start_asked: bool,
+    /// The app told once that it still runs in the tray.
+    pub tray_hinted: bool,
+}
+
+impl AppPrefs {
+    pub const JUMP_KEY: &'static str = "alt+shift+a";
+}
+
+impl Default for AppPrefs {
+    fn default() -> Self {
+        Self {
+            close_to_tray: true,
+            keep_awake: false,
+            jump_key: Self::JUMP_KEY.to_string(),
+            start_asked: false,
+            tray_hinted: false,
+        }
+    }
+}
+
 /// Everything that `settings/set` can change. Changes save at once.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -219,10 +252,16 @@ pub struct Settings {
     /// One quiet coffee hint per app start. Old JSON has no value: on.
     #[serde(default = "Settings::default_coffee_reminder")]
     pub coffee_reminder: bool,
-    /// Start the daemon when the user signs in (a Task Scheduler task, a LaunchAgent or a
-    /// systemd user unit). Off: the app starts the daemon when it finds none. Old JSON: off.
+    /// Start the daemon and the desktop app (hidden in the tray) when the user signs in. Off:
+    /// the app starts the daemon when it finds none. Old JSON: off.
     #[serde(default)]
     pub start_with_system: bool,
+    /// How the desktop app lives on the computer (tray, global key, sleep).
+    #[serde(default)]
+    pub app: AppPrefs,
+    /// Jobs of paired machines on this machine.
+    #[serde(default)]
+    pub jobs: crate::work::JobPrefs,
 }
 
 impl Settings {
@@ -253,6 +292,7 @@ impl Settings {
         let mut next: Settings =
             serde_json::from_value(doc).map_err(|e| format!("invalid value for '{key}': {e}"))?;
         next.autopilot.clamp();
+        next.jobs.clamp();
         if key == "display.look" {
             next.display.custom_theme = None;
         }

@@ -26,6 +26,21 @@ pub(super) struct Mapper {
     tokens: u64,
     /// Tool name by tool-use id, so that a result line can say what ran.
     tools: HashMap<String, String>,
+    /// The reset time (Unix ms) of the last `rate_limit_event` that refused a call.
+    limit: Option<i64>,
+}
+
+/// True for an error text about a used-up plan limit (not a short "too many requests").
+pub(super) fn is_limit_text(text: &str) -> bool {
+    let t = text.to_lowercase();
+    [
+        "usage limit",
+        "hit your limit",
+        "limit reached",
+        "usagelimitexceeded",
+    ]
+    .iter()
+    .any(|k| t.contains(k))
 }
 
 impl Mapper {
@@ -35,8 +50,24 @@ impl Mapper {
             Some("assistant") => self.assistant(v),
             Some("user") => self.user(v),
             Some("result") => self.result(v),
+            Some("rate_limit_event") => {
+                self.rate_limit(v);
+                Vec::new()
+            }
             _ => Vec::new(),
         }
+    }
+
+    /// `rate_limit_info`: `status` is `allowed`, `allowed_warning` or `rejected`; `resetsAt`
+    /// is in Unix seconds. With extra usage the CLI goes on after a refused plan window.
+    fn rate_limit(&mut self, v: &Value) {
+        let info = |k: &str| v.pointer(&format!("/rate_limit_info/{k}"));
+        let refused = info("status").and_then(Value::as_str) == Some("rejected")
+            && info("isUsingOverage").and_then(Value::as_bool) != Some(true);
+        self.limit = refused
+            .then(|| info("resetsAt").and_then(Value::as_i64))
+            .flatten()
+            .map(|s| s * 1000);
     }
 
     fn assistant(&mut self, v: &Value) -> Vec<RunEvent> {
@@ -150,7 +181,12 @@ impl Mapper {
                     || format!("The turn failed ({subtype})."),
                     |t| truncate(t, MAX_LINE_CHARS),
                 );
+            let resets_at = self.limit.take();
+            let limited = resets_at.is_some() || is_limit_text(&text);
             out.push(RunEvent::Line(Line::error(text)));
+            if limited {
+                out.push(RunEvent::Limit { resets_at });
+            }
         }
         let window = v
             .get("modelUsage")
@@ -482,6 +518,44 @@ mod tests {
                 tokens: 0
             }]
         );
+    }
+
+    #[test]
+    fn a_refused_call_gives_the_reset_time_with_the_failed_turn() {
+        let refused = |overage: bool| {
+            json!({"type": "rate_limit_event", "rate_limit_info": {
+                "status": "rejected", "resetsAt": 1_793_000_000, "isUsingOverage": overage}})
+        };
+        let failed = json!({"type": "result", "subtype": "success", "is_error": true,
+            "result": "The plan is used up."});
+        let limits = |m: &mut Mapper| -> Vec<Option<i64>> {
+            m.map(&failed)
+                .into_iter()
+                .filter_map(|e| match e {
+                    RunEvent::Limit { resets_at } => Some(resets_at),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut m = Mapper::default();
+        assert!(m.map(&refused(false)).is_empty());
+        assert_eq!(limits(&mut m), [Some(1_793_000_000_000)]);
+        // Once: the next error of the session is another one.
+        assert!(limits(&mut m).is_empty());
+        // The CLI goes on with extra usage.
+        m.map(&refused(true));
+        assert!(limits(&mut m).is_empty());
+    }
+
+    #[test]
+    fn a_limit_text_without_an_event_is_a_limit_without_a_time() {
+        let mut m = Mapper::default();
+        let out = m.map(
+            &json!({"type": "result", "subtype": "success", "is_error": true,
+            "result": "You've hit your limit · resets 3pm"}),
+        );
+        assert!(out.contains(&RunEvent::Limit { resets_at: None }));
+        assert!(!is_limit_text("429 too many requests"));
     }
 
     #[test]

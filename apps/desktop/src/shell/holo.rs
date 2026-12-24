@@ -32,8 +32,8 @@ pub(super) struct HoloScreens {
     lens: Option<(Entity<HoloLens>, Subscription)>,
     /// The codebase and file that the Holo Lens shows next.
     pub(super) lens_target: Option<(String, String, Option<String>)>,
-    /// The Holo Settings screen hands over to the full Settings screen.
-    pub(super) full_settings: bool,
+    /// The full version of the list screen on view is on.
+    pub(super) full: bool,
     /// The start of the slow rings.
     started: Option<Instant>,
     /// The open effect of a new screen.
@@ -99,7 +99,7 @@ impl Shell {
         }
         el.on_click(cx.listener(move |this, _, _, cx| {
             this.look_menu = false;
-            this.holo_screens.full_settings = false;
+            this.holo_screens.full = false;
             this.go(screen.clone(), cx);
         }))
     }
@@ -115,15 +115,24 @@ impl Shell {
             .map(|w| (w.counts(), w.inbox_open));
         let (c, inbox) = counts.unwrap_or_default();
         let count = |cx: &mut Context<Self>, n: u32, word: &str, color: u32| {
+            let inbox = word == "wait for you";
             div()
                 .id(SharedString::from(format!("holo-count-{word}")))
                 .flex_none()
                 .cursor_pointer()
                 .hover(|s| s.text_color(rgb(TXT)))
-                .tooltip(ui::tip("Open the Inbox"))
-                .on_click(cx.listener(|this, _, _, cx| {
+                .tooltip(ui::tip(if inbox {
+                    "Open the Inbox"
+                } else {
+                    "All sessions (Ctrl K)"
+                }))
+                .on_click(cx.listener(move |this, _, _, cx| {
                     this.look_menu = false;
-                    this.holo_screens.full_settings = false;
+                    if !inbox {
+                        crate::roster::open(cx);
+                        return;
+                    }
+                    this.holo_screens.full = false;
                     this.go(Screen::Inbox, cx);
                 }))
                 .font_family(LABEL)
@@ -249,6 +258,21 @@ impl Shell {
                         if c.needs_you + c.error > 0 { GD } else { MUTED },
                     ))
                     .child(count(cx, c.idle, "idle", GY))
+                    .children(crate::fleet::entry(
+                        "holo-computers",
+                        self.model.read(cx),
+                        |text| {
+                            div()
+                                .flex_none()
+                                .hover(|s| s.text_color(rgb(TXT)))
+                                .font_family(LABEL)
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_size(ui::ts(S_SMALL))
+                                .text_color(rgb(GY))
+                                .whitespace_nowrap()
+                                .child(text)
+                        },
+                    ))
                     .child(
                         div()
                             .id("holo-look")
@@ -378,120 +402,121 @@ impl Shell {
             match event {
                 HoloEvent::OpenSession(id) => this.open_session(id, cx),
                 HoloEvent::PairPhone => this.open_pairing(cx),
-                HoloEvent::AllSettings => {
-                    this.holo_screens.full_settings = true;
+                HoloEvent::Full => {
+                    this.holo_screens.full = true;
                     cx.notify();
                 }
             }
         }
         let model = self.model.clone();
         let mut content = Some(content);
-        let made: Option<AnyElement> =
-            match self.screen.clone() {
-                Screen::Session(id) => {
-                    if let Some((v, _)) = &self.holo_screens.focus {
-                        v.update(cx, |v, cx| v.show(&id, cx));
-                    } else {
-                        let v = cx.new(|cx| HoloFocus::new(model, id, window, cx));
-                        let sub = cx.subscribe(&v, |t, _, e: &HoloFocusEvent, cx| match e {
-                            HoloFocusEvent::Open(id) => t.open_session(id, cx),
-                            HoloFocusEvent::OpenFile { session, path } => {
-                                t.open_session_file(session, path, cx)
-                            }
-                        });
-                        self.holo_screens.focus = Some((v, sub));
-                    }
-                    self.holo_screens
-                        .focus
-                        .as_ref()
-                        .map(|(v, _)| v.clone().into_any_element())
+        let made: Option<AnyElement> = match self.screen.clone() {
+            Screen::Session(id) => {
+                if let Some((v, _)) = &self.holo_screens.focus {
+                    v.update(cx, |v, cx| v.show(&id, cx));
+                } else {
+                    let v = cx.new(|cx| HoloFocus::new(model, id, window, cx));
+                    let sub = cx.subscribe(&v, |t, _, e: &HoloFocusEvent, cx| match e {
+                        HoloFocusEvent::Open(id) => t.open_session(id, cx),
+                        HoloFocusEvent::OpenFile { session, path } => {
+                            t.open_session_file(session, path, cx)
+                        }
+                    });
+                    self.holo_screens.focus = Some((v, sub));
                 }
-                Screen::Lens => {
-                    if self.holo_screens.lens.is_none() {
-                        let v = cx.new(|cx| HoloLens::new(model, window, cx));
-                        let sub = cx.subscribe(&v, |t, _, e: &HoloLensEvent, cx| match e {
-                            HoloLensEvent::Back => {
-                                let back = std::mem::replace(&mut t.lens_back, Screen::Repos);
-                                t.go(back, cx);
-                            }
-                            HoloLensEvent::OpenSession(id) => t.open_session(id, cx),
-                        });
-                        self.holo_screens.lens = Some((v, sub));
-                    }
-                    let target = self.holo_screens.lens_target.take();
-                    if let (Some((v, _)), Some((codebase, path, session))) =
-                        (&self.holo_screens.lens, target)
-                    {
-                        v.update(cx, |v, cx| v.show(&codebase, &path, session, cx));
-                    }
-                    self.holo_screens
-                        .lens
-                        .as_ref()
-                        .map(|(v, _)| v.clone().into_any_element())
+                self.holo_screens
+                    .focus
+                    .as_ref()
+                    .map(|(v, _)| v.clone().into_any_element())
+            }
+            Screen::Lens => {
+                if self.holo_screens.lens.is_none() {
+                    let v = cx.new(|cx| HoloLens::new(model, window, cx));
+                    let sub = cx.subscribe(&v, |t, _, e: &HoloLensEvent, cx| match e {
+                        HoloLensEvent::Back => {
+                            let back = std::mem::replace(&mut t.lens_back, Screen::Repos);
+                            t.go(back, cx);
+                        }
+                        HoloLensEvent::OpenSession(id) => t.open_session(id, cx),
+                    });
+                    self.holo_screens.lens = Some((v, sub));
                 }
-                Screen::Inbox => {
-                    if self.holo_screens.inbox.is_none() {
-                        let v = cx.new(|cx| HoloInbox::new(model, cx));
-                        let sub = cx.subscribe(&v, |t, _, e: &HoloEvent, cx| handle(t, e, cx));
-                        self.holo_screens.inbox = Some((v, sub));
-                    }
-                    self.holo_screens
-                        .inbox
-                        .as_ref()
-                        .map(|(v, _)| v.clone().into_any_element())
+                let target = self.holo_screens.lens_target.take();
+                if let (Some((v, _)), Some((codebase, path, session))) =
+                    (&self.holo_screens.lens, target)
+                {
+                    v.update(cx, |v, cx| v.show(&codebase, &path, session, cx));
                 }
-                Screen::Tasks => {
-                    if self.holo_screens.tasks.is_none() {
-                        let v = cx.new(|cx| HoloTasks::new(model, cx));
-                        let sub = cx.subscribe(&v, |t, _, e: &HoloEvent, cx| handle(t, e, cx));
-                        self.holo_screens.tasks = Some((v, sub));
-                    }
-                    self.holo_screens
-                        .tasks
-                        .as_ref()
-                        .map(|(v, _)| v.clone().into_any_element())
+                self.holo_screens
+                    .lens
+                    .as_ref()
+                    .map(|(v, _)| v.clone().into_any_element())
+            }
+            Screen::Inbox if !self.holo_screens.full => {
+                if self.holo_screens.inbox.is_none() {
+                    let v = cx.new(|cx| HoloInbox::new(model, cx));
+                    let sub = cx.subscribe(&v, |t, _, e: &HoloEvent, cx| handle(t, e, cx));
+                    self.holo_screens.inbox = Some((v, sub));
                 }
-                Screen::Repos => {
-                    if self.holo_screens.repos.is_none() {
-                        let v = cx.new(|cx| HoloRepos::new(model, cx));
-                        let sub = cx.subscribe(&v, |t, _, e: &HoloEvent, cx| handle(t, e, cx));
-                        self.holo_screens.repos = Some((v, sub));
-                    }
-                    self.holo_screens
-                        .repos
-                        .as_ref()
-                        .map(|(v, _)| v.clone().into_any_element())
+                self.holo_screens
+                    .inbox
+                    .as_ref()
+                    .map(|(v, _)| v.clone().into_any_element())
+            }
+            Screen::Tasks if !self.holo_screens.full => {
+                if self.holo_screens.tasks.is_none() {
+                    let v = cx.new(|cx| HoloTasks::new(model, cx));
+                    let sub = cx.subscribe(&v, |t, _, e: &HoloEvent, cx| handle(t, e, cx));
+                    self.holo_screens.tasks = Some((v, sub));
                 }
-                Screen::Settings if !self.holo_screens.full_settings => {
-                    if self.holo_screens.settings.is_none() {
-                        let v = cx.new(|cx| HoloSettings::new(model, cx));
-                        let sub = cx.subscribe(&v, |t, _, e: &HoloEvent, cx| handle(t, e, cx));
-                        self.holo_screens.settings = Some((v, sub));
-                    }
-                    self.holo_screens
-                        .settings
-                        .as_ref()
-                        .map(|(v, _)| v.clone().into_any_element())
+                self.holo_screens
+                    .tasks
+                    .as_ref()
+                    .map(|(v, _)| v.clone().into_any_element())
+            }
+            Screen::Repos if !self.holo_screens.full => {
+                if self.holo_screens.repos.is_none() {
+                    let v = cx.new(|cx| HoloRepos::new(model, cx));
+                    let sub = cx.subscribe(&v, |t, _, e: &HoloEvent, cx| handle(t, e, cx));
+                    self.holo_screens.repos = Some((v, sub));
                 }
-                Screen::Settings => Some(
-                    div()
-                        .size_full()
-                        .flex()
-                        .flex_col()
-                        .px(px(MARGIN))
-                        .pb(px(32.))
-                        .gap(px(12.))
-                        .child(link("holo-settings-back", "‹ Holo settings", PK).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.holo_screens.full_settings = false;
+                self.holo_screens
+                    .repos
+                    .as_ref()
+                    .map(|(v, _)| v.clone().into_any_element())
+            }
+            Screen::Settings if !self.holo_screens.full => {
+                if self.holo_screens.settings.is_none() {
+                    let v = cx.new(|cx| HoloSettings::new(model, cx));
+                    let sub = cx.subscribe(&v, |t, _, e: &HoloEvent, cx| handle(t, e, cx));
+                    self.holo_screens.settings = Some((v, sub));
+                }
+                self.holo_screens
+                    .settings
+                    .as_ref()
+                    .map(|(v, _)| v.clone().into_any_element())
+            }
+            Screen::Inbox | Screen::Tasks | Screen::Repos | Screen::Settings => Some(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .px(px(MARGIN))
+                    .pb(px(32.))
+                    .gap(px(12.))
+                    .child(
+                        link("holo-full-back", "‹ Holo view", PK).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.holo_screens.full = false;
                                 cx.notify();
-                            }),
-                        ))
-                        .child(div().flex_1().min_h(px(0.)).children(content.take()))
-                        .into_any_element(),
-                ),
-                _ => None,
-            };
+                            },
+                        )),
+                    )
+                    .child(div().flex_1().min_h(px(0.)).children(content.take()))
+                    .into_any_element(),
+            ),
+            _ => None,
+        };
         made.or(content).unwrap_or_else(|| div().into_any_element())
     }
 }

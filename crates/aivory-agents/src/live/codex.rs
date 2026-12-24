@@ -208,7 +208,11 @@ impl Codex {
                         || "The turn failed.".to_string(),
                         |m| truncate(m, MAX_LINE_CHARS),
                     );
+                let limited = super::stream::is_limit_text(&why);
                 io.line(Line::error(why));
+                if limited {
+                    io.emit(RunEvent::Limit { resets_at: None });
+                }
             }
             _ => {}
         }
@@ -503,6 +507,13 @@ impl Dialect for Codex {
                         .and_then(Value::as_str)
                         .unwrap_or("The turn failed.");
                     io.line(Line::error(truncate(why, MAX_LINE_CHARS)));
+                    let info = p
+                        .pointer("/error/codexErrorInfo")
+                        .map(Value::to_string)
+                        .unwrap_or_default();
+                    if super::stream::is_limit_text(why) || super::stream::is_limit_text(&info) {
+                        io.emit(RunEvent::Limit { resets_at: None });
+                    }
                     self.turn_error = true;
                 }
             }

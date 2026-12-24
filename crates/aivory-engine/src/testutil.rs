@@ -33,6 +33,8 @@ pub fn pane(id: &str, codebase: &str, state: SessionState, since: UnixMs) -> Pan
         },
         task: None,
         machine: None,
+        limit: None,
+        native: None,
     }
 }
 
@@ -63,6 +65,7 @@ pub fn task(id: &str, codebase: &str) -> Task {
         started: None,
         cost: 0.0,
         sessions: Vec::new(),
+        node: None,
         gates: Vec::new(),
         steps: task_steps(Playbook::Feature, TaskColumn::Planned, 0, false),
     }

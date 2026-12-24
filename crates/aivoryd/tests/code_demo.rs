@@ -323,3 +323,27 @@ fn the_code_fixtures_round_trip() {
     check::<SymbolPage>("demo-code-symbols.json");
     check::<RenamePreview>("demo-code-rename.json");
 }
+
+/// A client that connects and leaves at once does not end the daemon.
+#[test]
+fn clients_that_leave_at_once_do_not_end_the_daemon() {
+    let (e, server) = start("leave");
+    let leavers: Vec<_> = (0..4)
+        .map(|_| {
+            let e = e.clone();
+            thread::spawn(move || {
+                for _ in 0..60 {
+                    drop(aivoryd::endpoint::connect(&e));
+                }
+            })
+        })
+        .collect();
+    for t in leavers {
+        t.join().unwrap();
+    }
+    assert!(!server.is_finished(), "the daemon ended");
+    let info = call(&e, "daemon/info", Value::Null);
+    assert_eq!(info["result"]["name"], "aivoryd", "{info}");
+    call(&e, "daemon/shutdown", Value::Null);
+    server.join().unwrap().unwrap();
+}

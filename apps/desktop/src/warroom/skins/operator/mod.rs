@@ -22,6 +22,7 @@ use gpui_base::input::{InputEvent, InputState};
 use self::kit::*;
 use super::common::{asks, clip, live};
 use crate::actions::{Action, act};
+use crate::fleet::Place as _;
 use crate::warroom::decisions::question;
 use crate::warroom::{WarRoomEvent, WarRoomScreen};
 
@@ -522,7 +523,7 @@ impl WarRoomScreen {
             );
         let mut menu = div().flex_none().flex().flex_col().gap(px(0.));
         let opt = opt.min(ask.options.len().saturating_sub(1));
-        for (i, option) in ask.options.iter().take(4).enumerate() {
+        for (i, option) in ask.options.iter().take(9).enumerate() {
             let on = i == opt;
             let (session, ask_id, text) = (pane.id.clone(), ask.id.clone(), option.clone());
             menu = menu.child(
@@ -577,7 +578,7 @@ impl WarRoomScreen {
             .child(foot(
                 "1",
                 BLUE,
-                vec![(name(pane), BLUE_HI), ("· ↑ ↓ ↵ · 1-4 answer".into(), FOOT)],
+                vec![(name(pane), BLUE_HI), ("· ↑ ↓ ↵ · 1-9 answer".into(), FOOT)],
                 30.,
             ))
     }
@@ -689,7 +690,8 @@ impl WarRoomScreen {
             .len()
             .saturating_sub(shown + usize::from(at.is_some()));
         if more > 0 {
-            body = body.child(
+            body = body.child(crate::roster::more(
+                "mx-queue-more",
                 div()
                     .flex_none()
                     .pt(px(2.))
@@ -697,7 +699,7 @@ impl WarRoomScreen {
                     .text_size(ts(T_LABEL))
                     .text_color(rgb(BLUE_SOFT))
                     .child(format!("+{more} more")),
-            );
+            ));
         }
         if shown == 0 {
             body = body.child(
@@ -997,7 +999,7 @@ impl WarRoomScreen {
             ))
             .child(chips);
         let mut parts = vec![(
-            format!("{} · {} · {}", pane.provider, pane.codebase, name(pane)),
+            format!("{} · {} · {}", pane.provider, pane.place(), name(pane)),
             GREEN_HI,
         )];
         if waits {
@@ -1331,7 +1333,9 @@ impl WarRoomScreen {
             _ => {
                 let chosen = match key {
                     "enter" => Some(self.operator.opt),
-                    "1" | "2" | "3" | "4" => key.parse::<usize>().ok().map(|n| n - 1),
+                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => {
+                        key.parse::<usize>().ok().map(|n| n - 1)
+                    }
                     _ => None,
                 };
                 if let (Some(i), Some(c)) = (at, chosen) {
@@ -1545,7 +1549,7 @@ fn operator_budget(war: &WarRoom, all: &[&Pane], t: f32) -> Div {
                 ),
         );
     }
-    let spend: f64 = all.iter().map(|p| p.cost).sum();
+    let spend: f64 = all.iter().map(|p| p.cost).sum::<f64>() + 0.0;
     body = body.child(
         div()
             .flex_none()

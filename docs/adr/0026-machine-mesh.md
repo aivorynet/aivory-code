@@ -47,3 +47,18 @@ never dialed out.
 - ADR 0013: the WIP ref name gets the node (`refs/aivory/wip/<node>/<session>`); peers fetch
   WIP from each other before they fall back to the remote.
 - The team hub (ADR 0013) stays separate. A mesh is one user's machines.
+
+## Amended 2026-12-23 (commands on paired machines)
+- **Jobs.** A peer can run a command for this machine over the ALPN `aivory/work/1`. The project
+  folder goes as content-addressed blobs (BLAKE3, zstd), without a VCS. The job belongs to the
+  machine that runs it: a lost link does not stop it, and the log continues from an offset.
+- **Right per peer:** nothing, sessions (default), commands. An older peer keeps sessions. Only a
+  local caller changes a right. A request without the right becomes an Inbox item on the machine
+  that would run the command; a paired phone and the user there can answer it, another peer cannot.
+- **Placement of a job:** online, right, program, free memory, free place; then the idle cores, with
+  a bonus for the machine that has the last copy. No fit: the command runs here.
+- **One writer** stays the rule. The copy on the worker is not a checkout. Only named result files
+  come back, and they never replace a file that changed here.
+- **Capabilities.** `NodeState.caps` names what a machine can do, so versions can differ.
+- **Rejected:** a container for each job (slow start on Windows and macOS, no local tools), a build
+  cache protocol (works for a few build tools only), SSH (needs a server and keys on each machine).

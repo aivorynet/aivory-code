@@ -94,6 +94,9 @@ pub struct Peer {
     /// What the peer reported on its last ping: slots, providers, codebases.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<NodeState>,
+    /// What the peer may do on this machine. Old JSON has no value: sessions, as before.
+    #[serde(default)]
+    pub right: crate::work::PeerRight,
 }
 
 /// The work state of one machine, sent with each `mesh/ping` (step M2).
@@ -116,9 +119,34 @@ pub struct NodeState {
     /// peer that does not send it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub look: String,
+    /// What the daemon can do, for example [`crate::work::CAP_WORK`]. An older daemon sends
+    /// nothing, and the others then ask nothing new of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub caps: Vec<String>,
+    /// What the machine is and has. `None`: an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facts: Option<crate::work::NodeFacts>,
+    /// Jobs that run or wait on the machine, and its limit.
+    #[serde(default)]
+    pub jobs: u32,
+    #[serde(default)]
+    pub max_jobs: u32,
+    /// A job starts only when this much memory is free there.
+    #[serde(default)]
+    pub min_free_mb: u64,
+    /// What the machine lets the receiver of this state do.
+    #[serde(default)]
+    pub accepts: crate::work::PeerRight,
 }
 
 impl NodeState {
+    /// The machine runs commands of the receiver of this state.
+    pub fn runs_commands(&self) -> bool {
+        self.accepts == crate::work::PeerRight::Commands
+            && self.max_jobs > 0
+            && self.caps.iter().any(|c| c == crate::work::CAP_WORK)
+    }
+
     /// Free session slots.
     pub fn free(&self) -> u32 {
         self.max_running.saturating_sub(self.running)
@@ -211,8 +239,13 @@ pub const PEER_METHODS: &[&str] = &[
     "session/answer",
     "session/stop",
     "session/pause",
+    "session/park",
     "session/resume",
+    "session/continueAtReset",
+    "session/mode",
+    "session/fork",
     "session/history",
+    "session/spans",
     "session/diff",
     "tasks/list",
     "tasks/create",

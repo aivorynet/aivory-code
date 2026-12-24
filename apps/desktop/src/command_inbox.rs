@@ -520,6 +520,7 @@ impl Render for CommandInbox {
                 )
                 .child(
                     cmd::title(cmd::up(&it.title))
+                        .flex_none()
                         .mt(px(14.))
                         .whitespace_nowrap()
                         .overflow_hidden()
@@ -536,6 +537,7 @@ impl Render for CommandInbox {
                 body = body.child(
                     div()
                         .id("cmd-ask")
+                        .flex_none()
                         .mt(px(8.))
                         .max_h(px(220.))
                         .overflow_y_scroll()
@@ -557,19 +559,19 @@ impl Render for CommandInbox {
             }
             if !it.steps.is_empty() {
                 let mut steps = div().mt(px(12.)).flex().flex_col().gap(px(4.));
-                for (n, s) in it.steps.iter().take(6).enumerate() {
+                for (n, s) in it.steps.iter().enumerate() {
                     steps = steps
                         .child(cmd::entry(format!("{}. {s}", n + 1)).text_color(c(cmd::INK_2, 1.)));
                 }
                 body = body.child(steps);
             }
             body = body.child(div().flex_none().h(px(24.)));
-            let mut answers = div().flex().gap(px(8.));
+            let mut answers = div().flex().flex_wrap().gap(px(8.));
             if let Some(result) = &it.result {
                 answers = answers.child(cmd::section(format!("DONE · {}", cmd::up(result))));
             } else {
                 let n = it.options.len();
-                for (j, o) in it.options.iter().take(3).enumerate() {
+                for (j, o) in it.options.iter().enumerate() {
                     let kind = if j == 0 {
                         Btn::Go
                     } else if j + 1 == n && n > 1 {

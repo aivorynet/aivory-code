@@ -314,6 +314,37 @@
       ],
       "type": "object"
     },
+    "AppPrefs": {
+      "description": "How the desktop app lives on the computer. The app reads these values; the daemon keeps them.",
+      "properties": {
+        "closeToTray": {
+          "default": true,
+          "description": "The close button keeps the app in the tray (the menu bar on a Mac). Off: it quits.",
+          "type": "boolean"
+        },
+        "jumpKey": {
+          "default": "alt+shift+a",
+          "description": "The global key that opens the oldest waiting session, for example `alt+shift+a`.\nEmpty: no key.",
+          "type": "string"
+        },
+        "keepAwake": {
+          "default": false,
+          "description": "The computer does not sleep while an agent works.",
+          "type": "boolean"
+        },
+        "startAsked": {
+          "default": false,
+          "description": "The app asked once if it starts with the system. It does not ask again.",
+          "type": "boolean"
+        },
+        "trayHinted": {
+          "default": false,
+          "description": "The app told once that it still runs in the tray.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "Ask": {
       "description": "A question to the user. The first option is the primary button.",
       "properties": {
@@ -374,6 +405,11 @@
     "Autopilot": {
       "description": "The autopilot rules (war-room popover and Settings).",
       "properties": {
+        "continueAfterLimit": {
+          "default": false,
+          "description": "Continue a session by itself when its usage limit ends. Off: the user decides for each\nsession. It spends tokens, so old JSON and a new install have it off.",
+          "type": "boolean"
+        },
         "maxPerCodebase": {
           "description": "1-16.",
           "format": "uint32",
@@ -415,6 +451,12 @@
     "AutopilotPatch": {
       "description": "Change some autopilot rules. Missing fields keep their value.",
       "properties": {
+        "continueAfterLimit": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "maxPerCodebase": {
           "format": "uint32",
           "minimum": 0,
@@ -1358,6 +1400,23 @@
           "type": "string"
         }
       ]
+    },
+    "ContinueAtResetParams": {
+      "description": "Params of `session/continueAtReset`.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "on": {
+          "description": "`false` takes the plan back.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "on"
+      ],
+      "type": "object"
     },
     "Created": {
       "properties": {
@@ -3023,6 +3082,21 @@
       ],
       "type": "object"
     },
+    "Interrupted": {
+      "description": "The sessions that worked under the daemon when it ended without a stop, for example at a\nrestart of the computer.",
+      "properties": {
+        "ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "ids"
+      ],
+      "type": "object"
+    },
     "ItemSource": {
       "anyOf": [
         {
@@ -3046,6 +3120,31 @@
         "tokens"
       ],
       "type": "string"
+    },
+    "JobPrefs": {
+      "description": "The limits of this machine for jobs (settings key `jobs`).",
+      "properties": {
+        "max": {
+          "default": 1,
+          "description": "Jobs at the same time.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "minFreeGb": {
+          "default": 4,
+          "description": "A job starts only when this much memory is free (GB).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "on": {
+          "default": true,
+          "description": "Run jobs of paired machines. Off: no machine can run a command here.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
     },
     "JobRef": {
       "description": "A started job. Poll it with `theme/job`.",
@@ -3203,6 +3302,25 @@
       },
       "required": [
         "session"
+      ],
+      "type": "object"
+    },
+    "LimitStop": {
+      "description": "A session that stopped at a usage limit.",
+      "properties": {
+        "resetsAt": {
+          "description": "When the provider lifts the limit.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "scheduled": {
+          "description": "The daemon sends `Continue` to the session at that time.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "resetsAt",
+        "scheduled"
       ],
       "type": "object"
     },
@@ -3867,9 +3985,84 @@
       ],
       "type": "object"
     },
+    "NodeFacts": {
+      "description": "What a machine is and has. It goes with each `mesh/ping`.",
+      "properties": {
+        "arch": {
+          "description": "`x86_64`, `aarch64`.",
+          "type": "string"
+        },
+        "cores": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "diskFreeMb": {
+          "default": 0,
+          "description": "Free space on the disk of the job folders.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "gpu": {
+          "description": "The name of the graphics card. Empty: none found.",
+          "type": "string"
+        },
+        "loadPct": {
+          "default": 0,
+          "description": "The processor load of the last seconds, 0 to 100.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "memFreeMb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "memTotalMb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "os": {
+          "description": "`windows`, `macos`, `linux`.",
+          "type": "string"
+        },
+        "tools": {
+          "default": [],
+          "description": "The programs found on the machine, for example `cargo`, `node`, `docker`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "os",
+        "arch",
+        "cores",
+        "memTotalMb",
+        "memFreeMb"
+      ],
+      "type": "object"
+    },
     "NodeState": {
       "description": "The work state of one machine, sent with each `mesh/ping` (step M2).",
       "properties": {
+        "accepts": {
+          "$ref": "#/$defs/PeerRight",
+          "default": "sessions",
+          "description": "What the machine lets the receiver of this state do."
+        },
+        "caps": {
+          "description": "What the daemon can do, for example [`crate::work::CAP_WORK`]. An older daemon sends\nnothing, and the others then ask nothing new of it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "codebases": {
           "default": [],
           "description": "The codebases of the machine.",
@@ -3878,13 +4071,44 @@
           },
           "type": "array"
         },
+        "facts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodeFacts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the machine is and has. `None`: an older daemon."
+        },
+        "jobs": {
+          "default": 0,
+          "description": "Jobs that run or wait on the machine, and its limit.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "look": {
           "description": "The look (`display.look`) of the machine, as `settings/get` gives it. Empty: an older\npeer that does not send it.",
           "type": "string"
         },
+        "maxJobs": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "maxRunning": {
           "description": "The autopilot limit of running sessions.",
           "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "minFreeMb": {
+          "default": 0,
+          "description": "A job starts only when this much memory is free there.",
+          "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
@@ -4139,6 +4363,17 @@
         "id": {
           "type": "string"
         },
+        "limit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LimitStop"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last turn stopped at a usage limit of the provider."
+        },
         "linesTotal": {
           "description": "Lines in the full main transcript. `tail` holds the last of them.",
           "format": "uint32",
@@ -4154,6 +4389,13 @@
         },
         "model": {
           "type": "string"
+        },
+        "native": {
+          "description": "The session id of the CLI, while `id` is the id of a run. Another computer follows the\nsession with it after the run ends.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "part": {
           "type": "string"
@@ -4351,6 +4593,11 @@
             "null"
           ]
         },
+        "right": {
+          "$ref": "#/$defs/PeerRight",
+          "default": "sessions",
+          "description": "What the peer may do on this machine. Old JSON has no value: sessions, as before."
+        },
         "rttMs": {
           "description": "The round-trip time of the last ping.",
           "format": "uint64",
@@ -4490,6 +4737,43 @@
       },
       "required": [
         "id"
+      ],
+      "type": "object"
+    },
+    "PeerRight": {
+      "description": "What a paired machine may do on this machine.",
+      "oneOf": [
+        {
+          "const": "nothing",
+          "description": "Nothing: the machine stays paired, but it starts no work here.",
+          "type": "string"
+        },
+        {
+          "const": "sessions",
+          "description": "Agent sessions and tasks (the state of every pair before this setting existed).",
+          "type": "string"
+        },
+        {
+          "const": "commands",
+          "description": "Agent sessions, and commands with the rights of the user.",
+          "type": "string"
+        }
+      ]
+    },
+    "PeerRightParams": {
+      "description": "Params of `peers/right`.",
+      "properties": {
+        "id": {
+          "description": "The node id of the peer, or a unique prefix.",
+          "type": "string"
+        },
+        "right": {
+          "$ref": "#/$defs/PeerRight"
+        }
+      },
+      "required": [
+        "id",
+        "right"
       ],
       "type": "object"
     },
@@ -5767,6 +6051,17 @@
           },
           "type": "array"
         },
+        "app": {
+          "$ref": "#/$defs/AppPrefs",
+          "default": {
+            "closeToTray": true,
+            "jumpKey": "alt+shift+a",
+            "keepAwake": false,
+            "startAsked": false,
+            "trayHinted": false
+          },
+          "description": "How the desktop app lives on the computer (tray, global key, sleep)."
+        },
         "autopilot": {
           "$ref": "#/$defs/Autopilot"
         },
@@ -5777,6 +6072,15 @@
         },
         "display": {
           "$ref": "#/$defs/Display"
+        },
+        "jobs": {
+          "$ref": "#/$defs/JobPrefs",
+          "default": {
+            "max": 1,
+            "minFreeGb": 4,
+            "on": true
+          },
+          "description": "Jobs of paired machines on this machine."
         },
         "ledger": {
           "$ref": "#/$defs/LedgerPrefs",
@@ -5814,7 +6118,7 @@
         },
         "startWithSystem": {
           "default": false,
-          "description": "Start the daemon when the user signs in (a Task Scheduler task, a LaunchAgent or a\nsystemd user unit). Off: the app starts the daemon when it finds none. Old JSON: off.",
+          "description": "Start the daemon and the desktop app (hidden in the tray) when the user signs in. Off:\nthe app starts the daemon when it finds none. Old JSON: off.",
           "type": "boolean"
         }
       },
@@ -6457,6 +6761,13 @@
         "id": {
           "type": "string"
         },
+        "node": {
+          "description": "Where the session of the task runs: `auto` (the best free computer), or a node id. Missing:\nthis computer.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "part": {
           "type": "string"
         },
@@ -6563,6 +6874,13 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "node": {
+          "description": "Where the session of the task runs: `auto` (the best free computer), or a node id. Missing:\nthis computer.",
+          "type": [
+            "string",
+            "null"
           ]
         },
         "part": {
@@ -6757,6 +7075,13 @@
         },
         "id": {
           "type": "string"
+        },
+        "node": {
+          "description": "The computer of a planned task: `local`, `auto`, or a node id.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "part": {
           "type": [
@@ -7539,6 +7864,366 @@
         "relay"
       ],
       "type": "object"
+    },
+    "WorkJob": {
+      "description": "One job.",
+      "properties": {
+        "command": {
+          "description": "The command as one line.",
+          "type": "string"
+        },
+        "created": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "ended": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "exitCode": {
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "files": {
+          "default": 0,
+          "description": "Files in the folder state.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastLine": {
+          "description": "The last line of the log.",
+          "type": "string"
+        },
+        "leftOut": {
+          "description": "Files that did not go along, with the reason.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "logBytes": {
+          "default": 0,
+          "description": "The bytes of the log so far.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "node": {
+          "description": "The node id of the machine. `local`: this machine.",
+          "type": "string"
+        },
+        "nodeName": {
+          "type": "string"
+        },
+        "note": {
+          "description": "Why the job waits, failed, or stopped.",
+          "type": "string"
+        },
+        "project": {
+          "description": "The name of the project folder.",
+          "type": "string"
+        },
+        "results": {
+          "description": "The result files that came back, relative to `folder`.",
+          "items": {
+            "$ref": "#/$defs/WorkResult"
+          },
+          "type": "array"
+        },
+        "root": {
+          "description": "The id of the folder state that the command saw.",
+          "type": "string"
+        },
+        "sendBytes": {
+          "default": 0,
+          "description": "Bytes to send, and bytes sent.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sentBytes": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "description": "The session of the agent that started the job.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "started": {
+          "description": "When the command started.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/WorkState"
+        },
+        "why": {
+          "description": "Why Automatic took this machine, for example `12 GB free`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "command",
+        "folder",
+        "project",
+        "node",
+        "nodeName",
+        "state",
+        "created"
+      ],
+      "type": "object"
+    },
+    "WorkList": {
+      "description": "Result of `work/list`: the newest job first.",
+      "properties": {
+        "jobs": {
+          "items": {
+            "$ref": "#/$defs/WorkJob"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "jobs"
+      ],
+      "type": "object"
+    },
+    "WorkLog": {
+      "description": "Result of `work/log`.",
+      "properties": {
+        "job": {
+          "$ref": "#/$defs/WorkJob"
+        },
+        "next": {
+          "description": "The offset for the next call.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "offset": {
+          "description": "The first byte of `text` in the log.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "offset",
+        "next",
+        "text",
+        "job"
+      ],
+      "type": "object"
+    },
+    "WorkLogParams": {
+      "description": "Params of `work/log`.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "offset": {
+          "default": 0,
+          "description": "The first byte to read. Negative: this many bytes from the end.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "waitMs": {
+          "default": 0,
+          "description": "Wait up to this time for new text or for the end of the job (at most 60 s).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "WorkRef": {
+      "description": "Params of `work/get`, `work/stop` and `work/forget`.",
+      "properties": {
+        "id": {
+          "description": "The id of the job, or a unique prefix.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "WorkResult": {
+      "description": "One result file.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "The path that the command wrote.",
+          "type": "string"
+        },
+        "savedAs": {
+          "description": "The file here changed too, so the result is next to it under this name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "WorkStartParams": {
+      "description": "Params of `work/start`.",
+      "properties": {
+        "allow": {
+          "description": "Files that are left out because they can hold secrets, but go along this time.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "command": {
+          "default": [],
+          "description": "The program and its arguments.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "env": {
+          "description": "Extra environment variables, `NAME=value`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "folder": {
+          "default": "",
+          "description": "The project folder (absolute). Its present state goes to the machine.",
+          "type": "string"
+        },
+        "node": {
+          "description": "`auto` (default), `local`, or a node id, its prefix, or the name of a peer.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "out": {
+          "description": "The files to bring back: paths or globs relative to `folder`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "relayOk": {
+          "default": false,
+          "description": "Send a large folder over the relay too.",
+          "type": "boolean"
+        },
+        "session": {
+          "description": "The session that starts the job, when an agent starts it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shell": {
+          "description": "One line for the shell of the machine, in place of `command`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeoutSecs": {
+          "default": 0,
+          "description": "Stop the command after this time. 0: no limit.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "within": {
+          "description": "Run it in a Linux of the machine: `image:NAME` (a container of Docker or Podman), `wsl`,\nor `wsl:DISTRO` (Windows only). Default: the machine itself.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WorkState": {
+      "description": "The state of a job.",
+      "oneOf": [
+        {
+          "enum": [
+            "running"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "waiting",
+          "description": "The machine has no free place for the job yet.",
+          "type": "string"
+        },
+        {
+          "const": "copying",
+          "description": "The project folder travels.",
+          "type": "string"
+        },
+        {
+          "const": "linkLost",
+          "description": "The link is lost. The command runs on.",
+          "type": "string"
+        },
+        {
+          "const": "done",
+          "description": "The command ended with the exit code 0.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "The command ended with another exit code, or the job could not start.",
+          "type": "string"
+        },
+        {
+          "const": "stopped",
+          "description": "The user or the agent stopped it.",
+          "type": "string"
+        }
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -7854,6 +8539,14 @@
         "$ref": "#/$defs/Ack"
       }
     },
+    "peers/right": {
+      "params": {
+        "$ref": "#/$defs/PeerRightParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Peer"
+      }
+    },
     "peers/share": {
       "params": {
         "$ref": "#/$defs/ShareParams"
@@ -8062,6 +8755,14 @@
         "$ref": "#/$defs/Ack"
       }
     },
+    "session/continueAtReset": {
+      "params": {
+        "$ref": "#/$defs/ContinueAtResetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Ack"
+      }
+    },
     "session/diff": {
       "params": {
         "$ref": "#/$defs/SessionRef"
@@ -8100,6 +8801,22 @@
       },
       "result": {
         "$ref": "#/$defs/HistoryPage"
+      }
+    },
+    "session/interrupted": {
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/Interrupted"
+      }
+    },
+    "session/interruptedClear": {
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/Ack"
       }
     },
     "session/mode": {
@@ -8324,6 +9041,54 @@
       },
       "result": {
         "$ref": "#/$defs/Subscription"
+      }
+    },
+    "work/forget": {
+      "params": {
+        "$ref": "#/$defs/WorkRef"
+      },
+      "result": {
+        "$ref": "#/$defs/Ack"
+      }
+    },
+    "work/get": {
+      "params": {
+        "$ref": "#/$defs/WorkRef"
+      },
+      "result": {
+        "$ref": "#/$defs/WorkJob"
+      }
+    },
+    "work/list": {
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/WorkList"
+      }
+    },
+    "work/log": {
+      "params": {
+        "$ref": "#/$defs/WorkLogParams"
+      },
+      "result": {
+        "$ref": "#/$defs/WorkLog"
+      }
+    },
+    "work/start": {
+      "params": {
+        "$ref": "#/$defs/WorkStartParams"
+      },
+      "result": {
+        "$ref": "#/$defs/WorkJob"
+      }
+    },
+    "work/stop": {
+      "params": {
+        "$ref": "#/$defs/WorkRef"
+      },
+      "result": {
+        "$ref": "#/$defs/WorkJob"
       }
     }
   },

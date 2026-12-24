@@ -1,11 +1,12 @@
-//! Settings › Daemons and devices › Machines: the machine mesh (ADR 0026, step M7).
+//! Settings › Computers: the other computers of the user (ADR 0026, step M7).
 //!
 //! The card lists the paired machines with their path (direct or relay), the round-trip time,
-//! and the free session slots. "Invite a machine" copies a one-time link; "Join from the
-//! clipboard" joins the mesh of another machine with its link.
+//! and the free session slots. "Invite a computer" copies a one-time link; "Join with the
+//! copied link" joins the mesh of another computer with its link.
 
 use aivory_protocol::mesh::{Peer, PeerInvite, PeerJoinParams, PeerList, PeerPathKind, PeerRef};
 use aivory_protocol::rpc::{Empty, method};
+use aivory_protocol::work::{PeerRight, PeerRightParams};
 use gpui::prelude::*;
 use gpui::{ClipboardItem, Context, Div, FontWeight, div, px, rgb};
 
@@ -25,8 +26,8 @@ pub(super) struct Machines {
 /// The badge of a peer: its path when online.
 pub(super) fn peer_badge(p: &Peer) -> (&'static str, Tone) {
     match (p.online, p.path) {
-        (true, PeerPathKind::Direct) => ("direct", Tone::Ok),
-        (true, PeerPathKind::Relay) => ("relay", Tone::Warn),
+        (true, PeerPathKind::Direct) => ("online", Tone::Ok),
+        (true, PeerPathKind::Relay) => ("online by relay", Tone::Ok),
         (true, PeerPathKind::None) => ("online", Tone::Ok),
         (false, _) if p.last_error.is_some() => ("offline", Tone::Error),
         (false, _) => ("offline", Tone::Off),
@@ -44,7 +45,15 @@ pub(super) fn peer_detail(p: &Peer) -> String {
         parts.push(format!("{rtt} ms"));
     }
     if let Some(st) = &p.state {
-        parts.push(format!("{} of {} slots free", st.free(), st.max_running));
+        if let Some(f) = &st.facts {
+            parts.push(format!(
+                "{} cores, {} of {} GB free",
+                f.cores,
+                f.mem_free_mb / 1024,
+                f.mem_total_mb.div_ceil(1024)
+            ));
+        }
+        parts.push(format!("{} more sessions fit", st.free()));
         if !st.providers.is_empty() {
             parts.push(st.providers.join(", "));
         }
@@ -58,6 +67,7 @@ pub(super) fn peer_detail(p: &Peer) -> String {
 impl SettingsScreen {
     /// Read the peer list.
     pub(super) fn load_peers(&mut self, cx: &mut Context<Self>) {
+        self.model.update(cx, crate::fleet::refresh);
         let call = self.model.read(cx).call::<method::PeersList>(Empty {}, cx);
         cx.spawn(async move |this, cx| {
             let result = call.await;
@@ -86,6 +96,7 @@ impl SettingsScreen {
                 match result {
                     Ok(invite) => {
                         cx.write_to_clipboard(ClipboardItem::new_string(invite.url.clone()));
+                        crate::fleet::expect_peer();
                         this.machines.invite = Some(invite);
                         this.machines.error = None;
                     }
@@ -104,7 +115,7 @@ impl SettingsScreen {
             .unwrap_or_default();
         if !link.trim().starts_with("aivory://peer?") {
             self.machines.error =
-                Some("Copy the invite link of the other machine first.".to_string());
+                Some("No link is copied. Click Invite a computer on the other computer, and copy its link here.".to_string());
             cx.notify();
             return;
         }
@@ -150,17 +161,83 @@ impl SettingsScreen {
         .detach();
     }
 
+    fn set_right(&mut self, id: String, right: PeerRight, cx: &mut Context<Self>) {
+        let call = self
+            .model
+            .read(cx)
+            .call::<method::PeersRight>(PeerRightParams { id, right }, cx);
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(e) = result {
+                    this.machines.error = Some(format!("{e:#}"));
+                }
+                this.load_peers(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// What a paired computer may start here.
+    fn rights_row(p: &Peer, cx: &mut Context<Self>) -> Div {
+        let mut row = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .pl(px(70.))
+            .pr(px(20.))
+            .pb(px(14.))
+            .text_size(crate::ui::ts(crate::theme::T_CAPTION))
+            .text_color(rgb(tk().ink_3))
+            .child("It may start on this computer:");
+        for (right, label) in [
+            (PeerRight::Nothing, "Nothing"),
+            (PeerRight::Sessions, "Agent sessions"),
+            (PeerRight::Commands, "Sessions and commands"),
+        ] {
+            let id = p.id.clone();
+            row = row.child(
+                button(format!("peer-{label}-{}", p.id), label, p.right == right).on_click(
+                    cx.listener(move |this, _, _, cx| this.set_right(id.clone(), right, cx)),
+                ),
+            );
+        }
+        row
+    }
+
     pub(super) fn machines_card(&self, cx: &mut Context<Self>) -> Div {
         let m = &self.machines;
         let mut card = super::card();
-        let peers = m.list.as_ref().map(|l| l.peers.as_slice()).unwrap_or(&[]);
+        // The live list of the app; the own one until the app has looked.
+        let live = self.model.read(cx).fleet.peers.clone();
+        let peers = if live.is_empty() {
+            m.list.as_ref().map(|l| l.peers.clone()).unwrap_or_default()
+        } else {
+            live
+        };
         if peers.is_empty() {
             card = card.child(
                 div()
                     .px(px(20.))
                     .py(px(14.))
-                    .text_color(rgb(tk().ink_3))
-                    .child("No other machine is paired."),
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child("Let another computer of yours do part of the work.")
+                    .children(
+                        crate::fleet::HOW_TO_PAIR
+                            .iter()
+                            .enumerate()
+                            .map(|(i, text)| {
+                                div()
+                                    .flex()
+                                    .gap(px(10.))
+                                    .text_color(rgb(tk().ink_3))
+                                    .child(format!("{}", i + 1))
+                                    .child(div().flex_1().min_w(px(0.)).child(*text))
+                            }),
+                    ),
             );
         }
         for (i, p) in peers.iter().enumerate() {
@@ -181,6 +258,7 @@ impl SettingsScreen {
                     cx.listener(move |this, _, _, cx| this.remove_machine(id.clone(), cx)),
                 ),
             ));
+            card = card.child(Self::rights_row(p, cx));
         }
         let mut foot = div()
             .flex()
@@ -191,6 +269,10 @@ impl SettingsScreen {
             .border_t_1()
             .border_color(gpui::rgba(super::ROW_LINE));
         if let Some(invite) = &m.invite {
+            foot = foot.child(div().text_color(rgb(tk().ink_2)).child(
+                "The link is copied. Send it to the other computer. There: copy it, then \
+                 Settings > Computers > Join with the copied link.",
+            ));
             foot = foot.child(
                 div()
                     .font_family(tk().mono)
@@ -199,7 +281,7 @@ impl SettingsScreen {
                     .whitespace_nowrap()
                     .overflow_hidden()
                     .text_ellipsis()
-                    .child(format!("link copied, 10 minutes · {}", invite.url)),
+                    .child(format!("works once, for 10 minutes · {}", invite.url)),
             );
         }
         if let Some(error) = &m.error {
@@ -216,7 +298,7 @@ impl SettingsScreen {
                 .flex_wrap()
                 .gap(px(8.))
                 .child(
-                    button("peer-invite", "Invite a machine", true)
+                    button("peer-invite", "Invite a computer", true)
                         .on_click(cx.listener(|this, _, _, cx| this.invite_machine(cx))),
                 )
                 .child(
@@ -225,15 +307,11 @@ impl SettingsScreen {
                         if m.busy {
                             "Joining…"
                         } else {
-                            "Join from the clipboard"
+                            "Join with the copied link"
                         },
                         false,
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.join_machine(cx))),
-                )
-                .child(
-                    button("peer-refresh", "Check now", false)
-                        .on_click(cx.listener(|this, _, _, cx| this.load_peers(cx))),
                 ),
         );
         div()
@@ -244,7 +322,7 @@ impl SettingsScreen {
                 div()
                     .text_size(crate::ui::ts(crate::theme::T_BODY))
                     .font_weight(FontWeight::MEDIUM)
-                    .child("Machines"),
+                    .child("Your other computers"),
             )
             .child(card.child(foot))
     }
@@ -275,10 +353,10 @@ mod tests {
             providers: vec!["claude".into()],
             ..NodeState::default()
         });
-        assert_eq!(peer_badge(&p), ("relay", Tone::Warn));
+        assert_eq!(peer_badge(&p), ("online by relay", Tone::Ok));
         assert_eq!(
             peer_detail(&p),
-            "linux · 42 ms · 3 of 4 slots free · claude"
+            "linux · 42 ms · 3 more sessions fit · claude"
         );
         p.online = false;
         p.last_error = Some("timeout".into());

@@ -400,7 +400,7 @@ impl WarRoomScreen {
                                 .cursor_pointer()
                                 .when(on, |d| d.underline())
                                 .hover(|s| s.underline())
-                                .tooltip(ui::tip("Show only this codebase"))
+                                .tooltip(ui::tip("Show only this repo"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.open = Overlay::None;
                                     this.part_filter = if on {

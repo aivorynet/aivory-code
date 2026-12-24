@@ -12,8 +12,8 @@ use aivory_protocol::{
 use gpui::AnimationExt;
 use gpui::prelude::*;
 use gpui::{
-    Context, Entity, EventEmitter, FontWeight, KeyDownEvent, SharedString, Subscription, Window,
-    div, px, relative, rgb, rgba,
+    Context, Div, Entity, EventEmitter, FontWeight, KeyDownEvent, SharedString, Subscription,
+    Window, div, px, relative, rgb, rgba,
 };
 use gpui_base::input::{InputEvent, TextareaState};
 
@@ -124,8 +124,6 @@ pub struct NewSessionDialog {
     adding: bool,
     /// The result of the last start: "Queued …" or "Started …", or an error.
     note: Option<(String, bool)>,
-    /// The online machines of the mesh: (node id, name). Empty: no "Run on" picker.
-    nodes: Vec<(String, String)>,
     /// Where the session runs: `None` this machine, `auto`, or a node id.
     node: Option<String>,
     _events: Subscription,
@@ -172,23 +170,8 @@ impl NewSessionDialog {
             }
         });
         input.update(cx, |s, cx| s.focus(window, cx));
-        let peers = model
-            .read(cx)
-            .call::<method::PeersList>(aivory_protocol::rpc::Empty {}, cx);
-        cx.spawn(async move |this, cx| {
-            if let Ok(list) = peers.await {
-                let _ = this.update(cx, |this, cx| {
-                    this.nodes = list
-                        .peers
-                        .into_iter()
-                        .filter(|p| p.online)
-                        .map(|p| (p.id, p.name))
-                        .collect();
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        // A computer that comes or goes shows at "Run on".
+        cx.observe(&model, |_, _, cx| cx.notify()).detach();
         Self {
             model,
             input,
@@ -211,30 +194,75 @@ impl NewSessionDialog {
             busy: false,
             adding: false,
             note: None,
-            nodes: Vec::new(),
             node: None,
             _events: events,
         }
     }
 
-    /// The label of the "Run on" picker.
-    fn node_label(&self) -> String {
-        match self.node.as_deref() {
-            None => "This machine".to_string(),
-            Some("auto") => "Best free".to_string(),
-            Some(id) => self.nodes.iter().find(|(n, _)| n == id).map_or_else(
-                || id[..8.min(id.len())].to_string(),
-                |(_, name)| name.clone(),
-            ),
+    /// The computers for the session, side by side: this one, automatic, then each other one.
+    /// With one computer, a key shows how to add another.
+    fn run_on(&self, cx: &mut Context<Self>) -> Div {
+        let st = style();
+        let all = crate::fleet::places(self.model.read(cx));
+        let alone = all.len() == 1;
+        let mut row = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .text_size(px(st.s_label.max(12.)))
+            .child(div().text_color(c(st.muted)).child(SharedString::from(
+                crate::overlay_style::caps_text("Run on"),
+            )));
+        for (node, name) in all {
+            let on = self.node == node;
+            row = row.child(
+                div()
+                    .id(SharedString::from(format!("ns-on-{name}")))
+                    .h(px(32.))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .rounded(px(st.chip_radius.min(16.)))
+                    .bg(c(if on { st.chip_on_bg } else { st.chip_off_bg }))
+                    .text_color(c(if on { st.chip_on_text } else { st.text }))
+                    .border_1()
+                    .border_color(c(st.chip_off_edge.unwrap_or(st.muted)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.node = node.clone();
+                        cx.notify();
+                    }))
+                    .child(SharedString::from(crate::overlay_style::caps_text(&name))),
+            );
         }
+        if alone {
+            row = row.child(
+                div()
+                    .id("ns-add-computer")
+                    .h(px(32.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .text_color(c(st.muted))
+                    .hover(|s| s.text_color(c(st.text)))
+                    .tooltip(ui::tip("Let another computer of yours run this session"))
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.emit(DialogEvent::Close);
+                        crate::settings::request_computers(cx);
+                    }))
+                    .child(SharedString::from(crate::overlay_style::caps_text(
+                        "+ Another computer",
+                    ))),
+            );
+        }
+        row
     }
 
-    /// The next choice of the "Run on" picker: this machine, best free, then each machine.
-    fn next_node(&mut self) {
-        let mut choices: Vec<Option<String>> = vec![None, Some("auto".to_string())];
-        choices.extend(self.nodes.iter().map(|(id, _)| Some(id.clone())));
-        let i = choices.iter().position(|c| *c == self.node).unwrap_or(0);
-        self.node = choices[(i + 1) % choices.len()].clone();
+    /// The name of the other computer that is picked at "Run on".
+    fn elsewhere(&self, cx: &gpui::App) -> Option<String> {
+        crate::fleet::node_name(self.model.read(cx), self.node.as_deref())
     }
 
     /// The codebases, the one with the newest session first.
@@ -264,7 +292,7 @@ impl NewSessionDialog {
     /// running count with the limit that is full.
     fn slots(war: &WarRoom, codebase: &str) -> (u32, u32, u32) {
         let running = |s: &&aivory_protocol::Pane| {
-            matches!(s.state, SessionState::Working | SessionState::NeedsYou)
+            s.machine.is_none() && matches!(s.state, SessionState::Working | SessionState::NeedsYou)
         };
         let all = war.sessions.iter().filter(running).count() as u32;
         let own = war
@@ -312,15 +340,26 @@ impl NewSessionDialog {
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let prompt = self.input.read(cx).value().trim().to_string();
         // The organizer has its own prompt: the text is not needed.
-        if (prompt.is_empty() && self.purpose != Purpose::Organizer) || self.busy {
+        if self.busy {
+            return;
+        }
+        if prompt.is_empty() && self.purpose != Purpose::Organizer {
+            self.note = Some(("Write what the agent should do.".into(), true));
+            cx.notify();
             return;
         }
         let Some(folder) = self.folder.clone() else {
+            self.note = Some(("Choose a folder first.".into(), true));
+            cx.notify();
             return;
         };
+        let there = self
+            .elsewhere(cx)
+            .map(|n| format!(" on {n}"))
+            .unwrap_or_default();
         match self.purpose {
             Purpose::Session => {}
-            Purpose::Task => return self.start_task(folder, prompt, window, cx),
+            Purpose::Task => return self.start_task(folder, prompt, there, window, cx),
             Purpose::Organizer => return self.start_organizer(folder, window, cx),
         }
         self.busy = true;
@@ -346,7 +385,7 @@ impl NewSessionDialog {
                 let title: String = prompt.chars().take(60).collect();
                 this.note = Some(match result {
                     Ok(done) if done.session.is_some() => {
-                        (format!("Started in {folder}: {title}"), false)
+                        (format!("Started in {folder}{there}: {title}"), false)
                     }
                     Ok(_) => (format!("Queued in {folder}, place {place}: {title}"), false),
                     Err(e) => (format!("{e:#}"), true),
@@ -367,6 +406,7 @@ impl NewSessionDialog {
         &mut self,
         folder: String,
         prompt: String,
+        there: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -389,6 +429,7 @@ impl NewSessionDialog {
             mode: None,
             priority: None,
             composer: Some(self.composer(cx)),
+            node: self.node.clone(),
         };
         let call = self.model.read(cx).call::<method::TasksCreate>(params, cx);
         cx.spawn_in(window, async move |this, cx| {
@@ -396,7 +437,7 @@ impl NewSessionDialog {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 this.note = Some(match result {
-                    Ok(_) => (format!("Task started in {folder}: {title}"), false),
+                    Ok(_) => (format!("Started in {folder}{there}: {title}"), false),
                     Err(e) => (format!("{e:#}"), true),
                 });
                 if this.note.as_ref().is_some_and(|n| !n.1) {
@@ -586,7 +627,7 @@ impl Render for NewSessionDialog {
                         .flex_1()
                         .text_size(px(st.s_label))
                         .text_color(c(st.muted))
-                        .child(caps("Enter new line")),
+                        .child(caps("Enter makes a new line")),
                 )
                 .when(voice, |d| {
                     d.child(
@@ -697,19 +738,9 @@ impl Render for NewSessionDialog {
                     cx.notify();
                 })),
             )
-            .when(
-                !self.nodes.is_empty() && self.purpose == Purpose::Session,
-                |d| {
-                    d.child(
-                        small("ns-node", "Run on", caps(&self.node_label())).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.next_node();
-                                cx.notify();
-                            },
-                        )),
-                    )
-                },
-            )
+            .when(self.purpose != Purpose::Organizer, |d| {
+                d.child(self.run_on(cx).w_full())
+            })
             .when(self.purpose == Purpose::Organizer, |d| {
                 d.child(
                     small("ns-watch", "Watch", caps(self.organizer.label())).on_click(cx.listener(
@@ -814,20 +845,31 @@ impl Render for NewSessionDialog {
         // ---- the footer ----
         let organizer = self.purpose == Purpose::Organizer;
         // The organizer starts at once; it does not take a session slot.
-        let (line1, line2) = if organizer {
+        let elsewhere = self.elsewhere(cx).filter(|_| !organizer);
+        let (line1, line2) = if folder.is_empty() {
+            (
+                "Choose the folder that the agent works in.".to_string(),
+                "\"Start in a new folder\" opens one.".to_string(),
+            )
+        } else if let Some(name) = elsewhere {
+            (
+                format!("Runs in {folder} on {name}."),
+                "That computer needs the repo and the agent.".to_string(),
+            )
+        } else if organizer {
             (
                 format!("The organizer starts in {folder}."),
                 "It does not take a session slot.".to_string(),
             )
         } else if free_now {
             (
-                format!("A slot is free in {folder}."),
+                format!("Runs in {folder}."),
                 "The session starts now.".to_string(),
             )
         } else {
             (
-                format!("No free slot in {folder}."),
-                format!("Queued, place {}.", queued.1),
+                format!("The limit of sessions in {folder} is reached."),
+                format!("The session waits, place {} in the queue.", queued.1),
             )
         };
         let (line1, line2) = match &self.note {
@@ -1033,7 +1075,7 @@ impl Render for NewSessionDialog {
             let h: f32 = if self.purpose == Purpose::Organizer {
                 800.
             } else {
-                624.
+                676.
             };
             let h = h.min(f32::from(window.viewport_size().height) - 24.);
             shell

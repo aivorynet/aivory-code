@@ -348,7 +348,7 @@ fn analysis(w: &WarRoom) -> Vec<Value> {
         out.push(json!({
             "source": "sessions", "label": "Context used (mean)", "value": mean, "unit": "%",
         }));
-        let cost: f64 = w.sessions.iter().map(|s| s.cost).sum();
+        let cost: f64 = w.sessions.iter().map(|s| s.cost).sum::<f64>() + 0.0;
         out.push(json!({
             "source": "sessions", "label": "Cost of all sessions",
             "value": (cost * 100.).round() / 100., "unit": "$",
