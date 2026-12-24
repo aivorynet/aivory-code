@@ -47,6 +47,8 @@ const INVITE_MINUTES: i64 = 10;
 const WRONG_CODES: u32 = 5;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const CALL_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a call waits for the own connection to a peer that is connected to this machine.
+const OWN_CONN_WAIT: Duration = Duration::from_secs(3);
 const PING_EVERY: Duration = Duration::from_secs(15);
 const RECHECK: Duration = Duration::from_secs(2);
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
@@ -302,14 +304,28 @@ impl Mesh {
             .collect()
     }
 
+    /// The own connection to a peer. The connection of the peer to this machine can come first:
+    /// then the peer shows as online, and the own one follows a moment later. Wait for it.
+    async fn own_conn(&self, id: &str) -> Result<Connection, String> {
+        let end = tokio::time::Instant::now() + OWN_CONN_WAIT;
+        loop {
+            let inbound = match self.lock().live.get(id) {
+                Some(Live {
+                    conn: Some(conn), ..
+                }) => return Ok(conn.clone()),
+                Some(live) => live.inbound > 0,
+                None => false,
+            };
+            if !inbound || tokio::time::Instant::now() >= end {
+                return Err(format!("peer {} is offline", short(id)));
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     /// One request to a peer on the open connection (async).
     pub async fn request(&self, id: &str, method: &str, params: Value) -> Result<Value, String> {
-        let conn = self
-            .lock()
-            .live
-            .get(id)
-            .and_then(|l| l.conn.clone())
-            .ok_or_else(|| format!("peer {} is offline", short(id)))?;
+        let conn = self.own_conn(id).await?;
         let request = json!({ "jsonrpc": "2.0", "id": 3, "method": method, "params": params });
         call_stream(&conn, &request).await
     }
@@ -321,17 +337,11 @@ impl Mesh {
         }
         let id = self.resolve(id)?;
         let handle = self.attached()?.handle.clone();
-        let conn = self
-            .lock()
-            .live
-            .get(&id)
-            .and_then(|l| l.conn.clone())
-            .ok_or_else(|| format!("peer {} is offline", short(&id)))?;
         let request = json!({
             "jsonrpc": "2.0", "id": 2, "method": MESH_CALL_METHOD,
             "params": { "method": method, "params": params },
         });
-        handle.block_on(async move { call_stream(&conn, &request).await })
+        handle.block_on(async { call_stream(&self.own_conn(&id).await?, &request).await })
     }
 
     /// The best machine for a new session of `provider` in `codebase` (step M6): the online

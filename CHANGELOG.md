@@ -4,6 +4,7 @@
 
 - Fixed: on a Windows PC without the Visual C++ runtime the app did not start. The programs now
   bring it.
+- Fixed: directly after the pairing, work for the other computer could fail with "is offline".
 - The guide for work on several computers is part of the public repo.
 - Bridge: the planet shows no gold crosshair.
 

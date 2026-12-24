@@ -195,16 +195,7 @@ fn a_removed_peer_that_never_stops_calling_loses_its_access() {
             .call(&a_node, "daemon/info", serde_json::json!({}))
             .is_ok()
     };
-    // A counts as online when its own connection arrives. The one of B, which carries the
-    // calls, can follow a moment later.
-    let start = Instant::now();
-    while !call() {
-        assert!(
-            start.elapsed() < Duration::from_secs(10),
-            "a paired machine may call"
-        );
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    assert!(call(), "a paired machine may call");
 
     // B calls faster than the removal timer of A can fire. No call after the removal works.
     a.mesh.remove(&b_node).expect("remove");
