@@ -5,6 +5,14 @@
 - Fixed: on a Windows PC without the Visual C++ runtime the app did not start. The programs now
   bring it.
 - Fixed: directly after the pairing, work for the other computer could fail with "is offline".
+- Hand off works for a session on another computer. A fork or a hand-off there opens at once.
+- Automatic does not pick a computer that lets this one start nothing.
+- A queued task that another computer refuses does not block the tasks behind it, and a computer
+  that does not answer does not stop the session list.
+- Fixed: a task could start twice when you and the autopilot started it at the same moment.
+- Fixed: a paired computer could start a task of yours that belongs to a third computer.
+- A task that does not start leaves no second card on the board.
+- A picture for a session on another computer: the app says that it cannot go there yet.
 - The guide for work on several computers is part of the public repo.
 - Bridge: the planet shows no gold crosshair.
 

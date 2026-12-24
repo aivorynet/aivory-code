@@ -173,6 +173,11 @@ struct State {
     done: Vec<aivory_protocol::InboxItem>,
     /// All tasks, in creation order (saved in the store).
     tasks: Vec<aivory_protocol::Task>,
+    /// The planned tasks whose first session starts at this moment. A start on another computer
+    /// takes seconds: no second start gets between.
+    starting: HashSet<String>,
+    /// Task id -> the last try to start it on another computer.
+    away_tried: HashMap<String, UnixMs>,
     /// The scheduled tasks (saved in `schedules.json` of the cache folder).
     schedules: Vec<aivory_protocol::schedules::Schedule>,
     /// The OS entries were written for the schedules of the file (once after the start).
@@ -309,6 +314,8 @@ impl LiveBackend {
                 limits: HashMap::new(),
                 working: Default::default(),
                 interrupted: Vec::new(),
+                starting: HashSet::new(),
+                away_tried: HashMap::new(),
             }),
             lines: Mutex::new(HashMap::new()),
             pairings: options.pairings.clone(),
@@ -549,7 +556,7 @@ impl LiveBackend {
                         .collect(),
                 })
             }),
-            "tasks/create" => call::<method::TasksCreate>(params, |p| self.create_task(p)),
+            "tasks/create" => call::<method::TasksCreate>(params, |p| self.create_task_or_none(p)),
             "tasks/update" => call::<method::TasksUpdate>(params, |p| self.update_task(&p)),
             "tasks/start" => call::<method::TasksStart>(params, |p| self.start_task_now(p)),
             "schedules/list" => call::<method::SchedulesList>(params, |_| {
@@ -1176,10 +1183,28 @@ impl LiveBackend {
         })
     }
 
-    /// Queue a task, or start its first session now.
+    /// `tasks/create`. The user still has the text when the start fails, so the task goes away
+    /// again: a second try makes no second card.
+    fn create_task_or_none(
+        &self,
+        p: aivory_protocol::rpc::TaskCreateParams,
+    ) -> Result<aivory_protocol::Task, RpcError> {
+        self.add_task(p, false)
+    }
+
+    /// Queue a task, or start its first session now. The task stays when the start fails.
     fn create_task(
         &self,
         p: aivory_protocol::rpc::TaskCreateParams,
+    ) -> Result<aivory_protocol::Task, RpcError> {
+        self.add_task(p, true)
+    }
+
+    /// `keep`: the task stays on the board when its start fails.
+    fn add_task(
+        &self,
+        p: aivory_protocol::rpc::TaskCreateParams,
+        keep: bool,
     ) -> Result<aivory_protocol::Task, RpcError> {
         use aivory_protocol::rpc::StartWhen;
         use aivory_protocol::{Task, TaskColumn};
@@ -1217,18 +1242,24 @@ impl LiveBackend {
             gates: Vec::new(),
             steps: live_steps(p.playbook, TaskColumn::Planned, 0, false),
         };
-        self.lock().put_task(task);
-        match p.when {
-            StartWhen::Queue => {}
-            StartWhen::Now => {
-                self.start_task(&id, p.composer.clone(), p.provider.clone(), p.mode)?;
+        {
+            let mut st = self.lock();
+            if p.when != StartWhen::Queue {
+                st.starting.insert(id.clone());
             }
-            StartWhen::PlanOnly => self.start_task(
-                &id,
-                p.composer.clone(),
-                p.provider.clone(),
-                Some(Mode::Plan),
-            )?,
+            st.put_task(task);
+        }
+        let mode = match p.when {
+            StartWhen::PlanOnly => Some(Mode::Plan),
+            _ => p.mode,
+        };
+        if p.when != StartWhen::Queue
+            && let Err(e) = self.start_marked(&id, p.composer, p.provider, mode)
+        {
+            if !keep {
+                self.lock().drop_task(&id);
+            }
+            return Err(e);
         }
         let st = self.lock();
         st.tasks
@@ -1263,6 +1294,35 @@ impl LiveBackend {
         provider: Option<String>,
         mode: Option<Mode>,
     ) -> Result<(), RpcError> {
+        if !self.lock().starting.insert(id.to_string()) {
+            return Err(RpcError::new(
+                code::INVALID_STATE,
+                "This task starts already. Wait a moment.",
+            ));
+        }
+        self.start_marked(id, composer, provider, mode)
+    }
+
+    /// [`Self::start_task`] for a task that is in `starting`; the mark goes away at the end.
+    fn start_marked(
+        &self,
+        id: &str,
+        composer: Option<ComposerPrefs>,
+        provider: Option<String>,
+        mode: Option<Mode>,
+    ) -> Result<(), RpcError> {
+        let result = self.start_first_session(id, composer, provider, mode);
+        self.lock().starting.remove(id);
+        result
+    }
+
+    fn start_first_session(
+        &self,
+        id: &str,
+        composer: Option<ComposerPrefs>,
+        provider: Option<String>,
+        mode: Option<Mode>,
+    ) -> Result<(), RpcError> {
         let (task, composer) = {
             let st = self.lock();
             let task = st
@@ -1291,7 +1351,16 @@ impl LiveBackend {
             attachments: Vec::new(),
             node: None,
         };
-        let there = match (away(task.node.as_deref()), self.elsewhere.0.get()) {
+        // A computer that calls has rights here, not on a third computer.
+        let node = away(task.node.as_deref());
+        if peer_calls() && node.is_some_and(|n| n != "auto") {
+            return Err(RpcError::new(
+                code::NOT_AVAILABLE,
+                "This task belongs to another computer. Start it on the computer that has the task.",
+            ));
+        }
+        let node = node.filter(|_| !peer_calls());
+        let there = match (node, self.elsewhere.0.get()) {
             (Some(node), Some(hook)) => hook
                 .start(node, &params)
                 .map_err(|e| RpcError::new(code::SERVER_ERROR, e))?,
@@ -1678,7 +1747,7 @@ impl LiveBackend {
             let (there, queued): (Vec<_>, Vec<_>) = st
                 .tasks
                 .iter()
-                .filter(|t| t.column == TaskColumn::Planned)
+                .filter(|t| t.column == TaskColumn::Planned && !st.starting.contains(&t.id))
                 .cloned()
                 .partition(|t| away(t.node.as_deref()).is_some_and(|n| n != "auto"));
             let live: Vec<Pane> = panes
@@ -1712,7 +1781,15 @@ impl LiveBackend {
                     let _ = self.end_run(&SessionRef { id: session }, SessionState::Parked);
                 }
                 aivory_engine::Action::Start { task } => {
-                    if let Err(e) = self.start_task(&task, None, None, None) {
+                    let apart = {
+                        let st = self.lock();
+                        st.tasks
+                            .iter()
+                            .any(|t| t.id == task && away(t.node.as_deref()).is_some())
+                    };
+                    if apart {
+                        self.start_apart(task);
+                    } else if let Err(e) = self.start_task(&task, None, None, None) {
                         eprintln!("aivoryd: autopilot cannot start task {task}: {}", e.message);
                     }
                 }
@@ -1729,17 +1806,41 @@ impl LiveBackend {
         let Some(hook) = self.elsewhere.0.get() else {
             return;
         };
-        let found = waits.iter().find(|t| {
-            away(t.node.as_deref()).is_some_and(|node| hook.free(node, &t.codebase, "claude"))
-        });
+        let tried = self.lock().away_tried.clone();
+        // The task that waits longest since its last try: one that fails does not block the rest.
+        let found = waits
+            .iter()
+            .filter(|t| {
+                away(t.node.as_deref()).is_some_and(|node| hook.free(node, &t.codebase, "claude"))
+            })
+            .min_by_key(|t| tried.get(&t.id).copied().unwrap_or(0));
         if let Some(t) = found {
             self.last_away.store(now, Ordering::Release);
-            if let Err(e) = self.start_task(&t.id, None, None, None) {
-                eprintln!(
-                    "aivoryd: cannot start task {} elsewhere: {}",
-                    t.id, e.message
-                );
+            {
+                let mut st = self.lock();
+                st.away_tried
+                    .retain(|id, _| waits.iter().any(|w| w.id == *id));
+                st.away_tried.insert(t.id.clone(), now);
             }
+            self.start_apart(t.id.clone());
+        }
+    }
+
+    /// Start a task that can go to another computer on its own thread: a computer that does not
+    /// answer must not stop the scan.
+    fn start_apart(&self, task: String) {
+        let Some(me) = self.me.upgrade() else {
+            return;
+        };
+        let spawned = thread::Builder::new()
+            .name("aivoryd-away".into())
+            .spawn(move || {
+                if let Err(e) = me.start_task(&task, None, None, None) {
+                    eprintln!("aivoryd: autopilot cannot start task {task}: {}", e.message);
+                }
+            });
+        if let Err(e) = spawned {
+            eprintln!("aivoryd: cannot start a thread: {e}");
         }
     }
 
@@ -2903,6 +3004,19 @@ impl State {
             None => self.tasks.push(task),
         }
         // Every change publishes: a client loads the board again on each delta.
+        let queued = queued_count(&self.tasks);
+        let inbox_open = self.view.inbox_open;
+        self.publish(vec![Delta::Counts { queued, inbox_open }]);
+    }
+
+    /// Take a task off the board, for example when its start failed.
+    fn drop_task(&mut self, id: &str) {
+        if let Some(store) = &mut self.store
+            && let Err(e) = store.delete_task(id)
+        {
+            eprintln!("aivoryd: cannot delete task {id}: {e}");
+        }
+        self.tasks.retain(|t| t.id != id);
         let queued = queued_count(&self.tasks);
         let inbox_open = self.view.inbox_open;
         self.publish(vec![Delta::Counts { queued, inbox_open }]);

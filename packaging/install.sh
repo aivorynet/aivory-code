@@ -17,7 +17,7 @@ bin="$prefix/bin"
 case "$(uname -s)" in
   Darwin) os=macos ;;
   Linux) os=linux ;;
-  *) echo "aivory: this script supports macOS and Linux. On Windows: winget install Aivory.AivoryCode" >&2; exit 1 ;;
+  *) echo "aivory: this script supports macOS and Linux. On Windows: winget install 9NG19Z8T9XR6 --source msstore" >&2; exit 1 ;;
 esac
 case "$(uname -m)" in
   arm64 | aarch64) arch=arm64 ;;

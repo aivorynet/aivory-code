@@ -244,6 +244,7 @@ pub const PEER_METHODS: &[&str] = &[
     "session/continueAtReset",
     "session/mode",
     "session/fork",
+    "session/handoff",
     "session/history",
     "session/spans",
     "session/diff",

@@ -499,6 +499,9 @@ impl Daemon {
             )
             && let Some(result) = crate::mesh_host::route(mesh, method, &params)
         {
+            if let (Ok(result), Some(live)) = (&result, &self.live) {
+                crate::mesh_host::mirror_new(mesh, live, method, result);
+            }
             return result.map(Some).map_err(|e| RpcError::new(SERVER_ERROR, e));
         }
         if let Some(pairings) = &self.pairings {

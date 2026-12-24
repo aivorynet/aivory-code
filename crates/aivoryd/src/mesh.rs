@@ -372,6 +372,7 @@ impl Mesh {
             .iter()
             .filter(|(id, l)| inner.saved.peers.contains_key(*id) && l.conn.is_some())
             .filter_map(|(id, l)| l.state.as_ref().map(|st| (id, st)))
+            .filter(|(_, st)| st.accepts != PeerRight::Nothing)
             .filter(|(_, st)| fits(st) && st.free() > local_free)
             .max_by_key(|(_, st)| st.free())
             .map(|(id, _)| id.clone())
@@ -415,6 +416,7 @@ impl Mesh {
             .and_then(|l| l.state.as_ref())
             .is_some_and(|st| {
                 st.free() > 0
+                    && st.accepts != PeerRight::Nothing
                     && st.providers.iter().any(|p| p == provider)
                     && find_codebase(st, codebase, identity.as_deref()).is_some()
             })

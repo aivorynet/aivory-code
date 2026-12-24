@@ -462,6 +462,80 @@ fn the_inbox_answers_a_question_of_the_other_computer() {
     assert!(parked["error"].is_null(), "{parked}");
 }
 
+/// A session there goes on with another agent, and the new session is in the war room here at
+/// once. A picture stays here: the send says so. A computer that lets this one start nothing
+/// gets no work from "Automatic".
+#[test]
+fn a_session_there_goes_on_and_shows_here_at_once() {
+    let a = Machine::start_live("ha");
+    let b = Machine::start("hb");
+    let invite = a.mesh.invite().expect("invite");
+    b.mesh.join(&invite.url).expect("join");
+    let b_node = b.node();
+    a.wait("A has B online", |_| a.mesh.online().contains(&b_node));
+    a.host.mirror_once(&a.mesh);
+    let prefix = format!("@{}/", &b_node[..8]);
+    let ids = || -> Vec<String> {
+        a.rpc("warroom/snapshot", serde_json::json!({}))["result"]["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["id"].as_str().unwrap_or_default().to_string())
+            .filter(|id| id.starts_with(&prefix))
+            .collect()
+    };
+    let before = ids();
+    let session = before.first().expect("a session of B").clone();
+    for (method, params) in [
+        (
+            "session/handoff",
+            serde_json::json!({ "id": session, "provider": "codex" }),
+        ),
+        ("session/fork", serde_json::json!({ "id": session })),
+    ] {
+        let made = a.rpc(method, params);
+        let new = made["result"]["id"].as_str().unwrap_or_default();
+        assert!(new.starts_with(&prefix), "{method}: {made}");
+        assert!(!before.iter().any(|id| id == new), "{method}: {made}");
+        assert!(
+            ids().iter().any(|id| id == new),
+            "{method}: {new} is not here"
+        );
+    }
+    let sent = a.rpc(
+        "session/send",
+        serde_json::json!({ "id": session, "text": "look", "attachments": ["C:/x.png"] }),
+    );
+    let text = sent["error"]["message"].as_str().unwrap_or_default();
+    assert!(text.contains("Pictures cannot go"), "{sent}");
+
+    b.mesh
+        .set_right(&a.node(), aivory_protocol::work::PeerRight::Nothing)
+        .expect("right");
+    let state = a
+        .mesh
+        .check(&b_node)
+        .expect("check")
+        .state
+        .expect("the state of B");
+    assert_eq!(state.accepts, aivory_protocol::work::PeerRight::Nothing);
+    for c in &state.codebases {
+        for p in &state.providers {
+            assert!(!a.mesh.takes(&b_node, &c.name, p));
+            assert_eq!(a.mesh.pick(&c.name, p), None);
+        }
+    }
+    // Without the right nothing starts there, also not from a session that is there.
+    for method in ["session/fork", "session/handoff", "session/send"] {
+        let refused = a.rpc(
+            method,
+            serde_json::json!({ "id": session, "provider": "codex", "text": "x" }),
+        );
+        let text = refused["error"]["message"].as_str().unwrap_or_default();
+        assert!(text.contains("start nothing"), "{method}: {refused}");
+    }
+}
+
 /// A task of the board runs on the other computer when that is its choice, and the task then
 /// names the session and the computer. A repo that is not there: an error that says so.
 #[test]
@@ -526,6 +600,28 @@ fn a_task_runs_on_the_other_computer() {
         text.contains("does not have the repo only-here"),
         "{missing}"
     );
+    // The user has the text still, so the failed task leaves no card.
+    let titles = |a: &Machine| a.rpc("tasks/list", serde_json::json!({}))["result"].to_string();
+    assert!(!titles(&a).contains("only-here"), "{}", titles(&a));
+
+    // Two starts at the same moment: one session.
+    let twice = create(&there, "queue", &b_node)["result"]["id"].clone();
+    let results: Vec<serde_json::Value> = std::thread::scope(|s| {
+        let jobs: Vec<_> = (0..2)
+            .map(|_| s.spawn(|| a.rpc("tasks/start", serde_json::json!({ "id": twice }))))
+            .collect();
+        jobs.into_iter().map(|j| j.join().unwrap()).collect()
+    });
+    let ok = results.iter().filter(|r| r["error"].is_null()).count();
+    assert_eq!(ok, 1, "{results:#?}");
+
+    // B has rights on A, but not on a third computer: it cannot start a task that goes there.
+    let third = create(&there, "queue", &"f".repeat(64))["result"]["id"].clone();
+    let refused = b
+        .mesh
+        .call(&a.node(), "tasks/start", serde_json::json!({ "id": third }))
+        .unwrap_err();
+    assert!(refused.contains("belongs to another computer"), "{refused}");
 
     // A planned task changes its computer.
     let planned = create(&there, "queue", "auto");

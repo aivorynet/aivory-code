@@ -110,11 +110,7 @@ impl DaemonHost {
             match mesh.call(&peer.id, "warroom/snapshot", json!({})) {
                 Ok(value) => {
                     if let Ok(war) = serde_json::from_value::<WarRoom>(value) {
-                        let name = if peer.name.is_empty() {
-                            node8.clone()
-                        } else {
-                            peer.name.clone()
-                        };
+                        let name = shown_name(peer);
                         live.merge_peer(&node8, &name, Some(war.sessions));
                         seen.push(node8);
                     }
@@ -234,6 +230,54 @@ impl MeshHost for DaemonHost {
     }
 }
 
+/// The name of a computer in the war room.
+fn shown_name(peer: &aivory_protocol::mesh::Peer) -> String {
+    if peer.name.is_empty() {
+        peer.id[..8.min(peer.id.len())].to_string()
+    } else {
+        peer.name.clone()
+    }
+}
+
+/// Bring the sessions of the computer that made the new session `result.id` into the war room
+/// now: the client opens the session directly, and the next round is up to 3 s away.
+pub fn mirror_new(mesh: &Arc<Mesh>, live: &crate::live::LiveBackend, method: &str, result: &Value) {
+    if !matches!(
+        method,
+        "session/new" | "session/dispatch" | "session/fork" | "session/handoff" | "session/resume"
+    ) {
+        return;
+    }
+    let id = result["id"].as_str().or_else(|| result["session"].as_str());
+    let Some((node, _)) = id.and_then(split_remote) else {
+        return;
+    };
+    let Some(peer) = mesh
+        .list()
+        .peers
+        .into_iter()
+        .find(|p| p.id.starts_with(node))
+    else {
+        return;
+    };
+    if let Ok(value) = mesh.call(&peer.id, "warroom/snapshot", json!({}))
+        && let Ok(war) = serde_json::from_value::<WarRoom>(value)
+    {
+        live.merge_peer(node, &shown_name(&peer), Some(war.sessions));
+    }
+}
+
+/// Pictures stay on this computer: their paths mean nothing on another one.
+fn no_pictures(params: &Value) -> Result<(), String> {
+    match params["attachments"].as_array() {
+        Some(list) if !list.is_empty() => Err(
+            "Pictures cannot go to another computer yet. Remove the picture, then send the text."
+                .into(),
+        ),
+        _ => Ok(()),
+    }
+}
+
 /// The `display.look` of this machine, as `settings/get` gives it. Empty: unknown.
 fn local_look(daemon: &Daemon) -> String {
     local_call(daemon, Caller::Local, "settings/get", json!({}))
@@ -283,10 +327,21 @@ pub fn route(mesh: &Arc<Mesh>, method: &str, params: &Value) -> Option<Result<Va
             params["ask"] = json!(ask);
         }
         return Some(mesh.resolve_peer(node).and_then(|peer| {
-            let mut result = mesh.call(&peer, method, params)?;
+            no_pictures(&params)?;
+            let mut result = mesh.call(&peer, method, params).map_err(|e| {
+                // An older version there does not know the call.
+                let known = aivory_protocol::mesh::PEER_METHODS.contains(&method);
+                if known && e.contains("is not a method that a peer runs") {
+                    "The other computer needs the new version of AIVory Code for this.".into()
+                } else {
+                    e
+                }
+            })?;
             // A fork or a resumed session is a session there.
-            if matches!(method, "session/fork" | "session/resume")
-                && let Some(new) = result.get("id").and_then(Value::as_str)
+            if matches!(
+                method,
+                "session/fork" | "session/handoff" | "session/resume"
+            ) && let Some(new) = result.get("id").and_then(Value::as_str)
             {
                 result["id"] = json!(format!("{REMOTE_PREFIX}{node}/{new}"));
             }
@@ -314,6 +369,9 @@ pub fn route(mesh: &Arc<Mesh>, method: &str, params: &Value) -> Option<Result<Va
     };
     // `None`: this machine runs it; the local handlers ignore `node`.
     let peer = peer?;
+    if let Err(e) = no_pictures(params) {
+        return Some(Err(e));
+    }
     let mut params = params.clone();
     if let Some(map) = params.as_object_mut() {
         map.remove("node");

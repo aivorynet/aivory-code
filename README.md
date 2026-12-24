@@ -103,7 +103,7 @@ features). Make your own and share it:
   `aivoryd theme add github:<owner>/<repo>`.
 - The format is in [ADR 0024](docs/adr/0024-theme-packages.md). Your feedback is welcome.
 - Use original art, or art with a free license, and put the license file next to it.
-- Add it to the [theme registry](https://github.com/aivorynet/aivory-themes) with a pull request.
+- Show it to others: [open an issue](https://github.com/aivorynet/aivory-code/issues/new) with the link of your repo.
 
 ## Several computers
 

@@ -1205,6 +1205,10 @@ impl TasksScreen {
         }
         let playbook = nt.playbook.unwrap_or(Playbook::Feature);
         let places = crate::fleet::places(self.model.read(cx));
+        // The picked computer went offline: the form shows no choice, so it keeps none.
+        if !places.iter().any(|(node, _)| *node == self.new_task.node) {
+            self.new_task.node = None;
+        }
         let nt = &self.new_task;
         let mut place_chips = div().flex().flex_wrap().gap(px(6.));
         for (ix, (node, name)) in places.iter().enumerate() {
