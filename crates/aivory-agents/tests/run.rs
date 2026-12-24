@@ -2,6 +2,7 @@
 
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use aivory_agents::{AgentError, AgentEvent, ResumeRequest, RunOptions, run_resume};
 use aivory_sessions::Provider;
@@ -11,6 +12,13 @@ fn fixture(name: &str) -> PathBuf {
         .join("tests")
         .join("fixtures")
         .join(name)
+}
+
+/// One test at a time writes and starts a script. On Linux a process that another test starts
+/// meanwhile holds the open script for a moment, and the start fails with "Text file busy".
+fn alone() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Write a script that behaves like the CLI. `body_windows` and `body_unix` are the script lines.
@@ -62,6 +70,7 @@ fn quoted(p: &Path) -> String {
 
 #[test]
 fn streams_events_and_ends_with_turn_completed() {
+    let _alone = alone();
     let json = fixture("claude-stream.jsonl");
     let cli = fake_cli(
         "ok",
@@ -92,6 +101,7 @@ fn streams_events_and_ends_with_turn_completed() {
 
 #[test]
 fn early_exit_becomes_a_fatal_error_with_the_stderr_tail() {
+    let _alone = alone();
     let cli = fake_cli(
         "fail",
         "echo something broke 1>&2\r\nexit /b 3",
@@ -115,6 +125,7 @@ fn early_exit_becomes_a_fatal_error_with_the_stderr_tail() {
 
 #[test]
 fn the_sink_can_cancel_the_run() {
+    let _alone = alone();
     let json = fixture("claude-stream.jsonl");
     let cli = fake_cli(
         "cancel",
@@ -133,6 +144,7 @@ fn the_sink_can_cancel_the_run() {
 
 #[test]
 fn missing_cwd_and_missing_program_are_errors() {
+    let _alone = alone();
     let mut req = request(PathBuf::from("definitely-not-a-real-cli-name"));
     req.cwd = std::env::temp_dir().join("aivory-no-such-dir");
     assert!(matches!(
